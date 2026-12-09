@@ -1,0 +1,51 @@
+# Configuración estática de Traefik v3 (design §3).
+# Traefik corre sin root: escucha en 8080/8443 dentro del contenedor; el compose los publica en 80/443.
+global:
+  checkNewVersion: false
+  sendAnonymousUsage: false
+
+entryPoints:
+  web:
+    address: ":8080"
+    http:
+      redirections:
+        entryPoint:
+          to: ":443"   # puerto externo (host); "websecure" redirigiría al 8443 interno
+          scheme: https
+          permanent: true
+  websecure:
+    address: ":8443"
+    http:
+      tls: {}
+      middlewares:
+        - sv-secure-headers@file
+        - sv-compress@file
+  ping:
+    address: ":8082"
+
+ping:
+  entryPoint: ping
+
+providers:
+  docker:
+    endpoint: "unix:///var/run/docker.sock"
+    exposedByDefault: false
+    network: sv-edge
+    # Solo contenedores de este proyecto compose
+    constraints: "Label(`com.docker.compose.project`, `sisventas-v2`)"
+  file:
+    directory: /etc/traefik/dinamico
+    watch: true
+
+log:
+  level: INFO
+  format: json
+
+accessLog:
+  format: json
+  fields:
+    headers:
+      defaultMode: drop
+
+api:
+  dashboard: false

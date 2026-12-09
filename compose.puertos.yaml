@@ -1,0 +1,17 @@
+# Overlay local opcional (SV_PUBLICAR_PUERTOS=1): publica PostgreSQL y NATS solo en 127.0.0.1,
+# en puertos altos configurables (design §2). sv-internal es `internal: true` y no admite puertos,
+# así que estos servicios se conectan además a sv-host (red sin otros contenedores).
+networks:
+  sv-host:
+    name: sv-host
+
+services:
+  postgres:
+    networks: [sv-internal, sv-host]
+    ports:
+      - "127.0.0.1:${SV_PG_PORT:-55432}:5432"
+  nats:
+    networks: [sv-internal, sv-host]
+    ports:
+      - "127.0.0.1:${SV_NATS_PORT:-54222}:4222"
+      - "127.0.0.1:${SV_NATS_MON:-58222}:8222"
