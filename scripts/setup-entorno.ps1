@@ -4,7 +4,7 @@
 
 .DESCRIPTION
   Verifica Docker (CPU/RAM asignadas), Git, Go, Node, Python/uv, JDK 21 (vía sv-env.ps1),
-  Rust (rustup estable + VS Build Tools 2022 con C++), buf, mkcert, task (go-task) y,
+  Rust (rustup estable + VS Build Tools 2022 con C++), buf, mkcert, task (go-task), gitleaks y,
   opcionales, gh, psql y nats. Instala lo que falta con winget PREVIA CONFIRMACIÓN por
   cada herramienta. Verifica los puertos 80, 443 y los de .env. Muestra una tabla de estado.
 
@@ -168,6 +168,7 @@ $herramientas = @(
     @{ Nombre = 'buf'; Exe = 'buf'; Args = @('--version'); Winget = 'bufbuild.buf'; Obligatoria = $true },
     @{ Nombre = 'mkcert'; Exe = 'mkcert'; Args = @('-version'); Winget = 'FiloSottile.mkcert'; Obligatoria = $true },
     @{ Nombre = 'task (go-task)'; Exe = 'task'; Args = @('--version'); Winget = 'Task.Task'; Obligatoria = $true },
+    @{ Nombre = 'gitleaks'; Exe = 'gitleaks'; Args = @('version'); Winget = 'Gitleaks.Gitleaks'; Obligatoria = $true },
     @{ Nombre = 'gh'; Exe = 'gh'; Args = @('--version'); Winget = 'GitHub.cli'; Obligatoria = $false },
     @{ Nombre = 'nats (CLI)'; Exe = 'nats'; Args = @('--version'); Winget = 'NATSAuthors.CLI'; Obligatoria = $false }
 )
