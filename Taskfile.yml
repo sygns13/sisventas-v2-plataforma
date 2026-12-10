@@ -9,6 +9,8 @@ vars:
     docker compose --env-file versions.env --env-file .env -f compose.yaml
     {{if ne (default "1" .SV_PUBLICAR_PUERTOS) "0"}}-f compose.puertos.yaml{{end}}
   PERFILES: --profile infra --profile observabilidad
+  # Con los fragmentos de los servicios (compose.servicios.yaml incluye ../<svc>/compose.<svc>.yaml)
+  COMPOSE_SVC: "{{.COMPOSE}} -f compose.servicios.yaml"
   CERT_DIR: certs
   DOMINIO: '{{default "sisventas.localhost" .SV_DOMINIO}}'
 
@@ -48,11 +50,25 @@ tasks:
       - "{{.COMPOSE}} {{.PERFILES}} ps"
 
   up:all:
-    desc: Levanta todos los perfiles disponibles
+    desc: Levanta todos los perfiles disponibles, incluidos los servicios de compose.servicios.yaml
     deps: [env, certs]
     cmds:
-      - "{{.COMPOSE}} {{.PERFILES}} --profile identidad --profile servicios up -d --build --wait --wait-timeout 180"
+      - "{{.COMPOSE_SVC}} {{.PERFILES}} --profile identidad --profile servicios up -d --build --wait --wait-timeout 180"
       - task: nats:streams
+
+  servicio:up:
+    desc: "Construye y levanta un servicio (perfil servicios) sobre el stack ya levantado: task servicio:up SVC=ping"
+    requires:
+      vars: [SVC]
+    cmds:
+      - "{{.COMPOSE_SVC}} {{.PERFILES}} --profile servicios up -d --build --wait --wait-timeout 120 --no-deps {{.SVC}}"
+
+  nuevo-servicio:
+    desc: "Genera un repo de servicio Go desde templates/go-service: task nuevo-servicio NOMBRE=x [SPEC=04-catalogo]"
+    requires:
+      vars: [NOMBRE]
+    cmds:
+      - go run templates/nuevo-servicio/main.go -nombre {{.NOMBRE}} {{if .SPEC}}-spec {{.SPEC}}{{end}} {{.CLI_ARGS}}
 
   down:
     desc: "Detiene la v2. Volúmenes: `task down -- -v` o `task down:volumes` (`-v` solo es el verbose de task)"

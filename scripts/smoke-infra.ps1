@@ -24,6 +24,11 @@ function Read-DotEnv {
     $h
 }
 $envv = Read-DotEnv (Join-Path $raiz '.env')
+# Como docker compose: una variable del entorno del proceso prevalece sobre .env
+foreach ($k in @($envv.Keys)) {
+    $v = [Environment]::GetEnvironmentVariable($k)
+    if ($v) { $envv[$k] = $v }
+}
 
 $composeArgs = @('compose', '--env-file', 'versions.env', '--env-file', '.env', '-f', 'compose.yaml')
 $publica = ($envv['SV_PUBLICAR_PUERTOS'] -ne '0')

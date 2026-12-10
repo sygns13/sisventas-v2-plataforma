@@ -1,0 +1,11 @@
+# Provisioning de tableros versionados (ADR-020). Montado en LGTM por compose.yaml.
+apiVersion: 1
+providers:
+  - name: sisventas-v2
+    folder: sisventas-v2
+    type: file
+    disableDeletion: true
+    allowUiUpdates: false
+    options:
+      path: /otel-lgtm/sv-dashboards
+      foldersFromFilesStructure: false

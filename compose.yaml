@@ -198,7 +198,8 @@ services:
       SV_ENV: ${SV_ENV:-local}
     volumes:
       - ./observabilidad/otel-collector/config.yaml:/etc/otelcol/config.yaml:ro
-    networks: [sv-internal]
+    # sv-edge: Traefik le envía sus trazas (OTLP); sin puertos al host.
+    networks: [sv-internal, sv-edge]
     healthcheck:
       test: ["CMD", "/busybox", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:13133/"]
       interval: 5s
@@ -216,6 +217,11 @@ services:
       GF_SERVER_ROOT_URL: https://grafana.${SV_DOMINIO:-sisventas.localhost}
     volumes:
       - sv-lgtmdata:/data
+      # Tableros y alertas versionados (ADR-020; R87)
+      - ./observabilidad/grafana/dashboards.yaml:/otel-lgtm/grafana/conf/provisioning/dashboards/sv-dashboards.yaml:ro
+      - ./observabilidad/dashboards:/otel-lgtm/sv-dashboards:ro
+      # Reemplaza la carpeta alerting de la imagen (solo trae sample.yaml, comentado)
+      - ./observabilidad/alertas:/otel-lgtm/grafana/conf/provisioning/alerting:ro
     networks: [sv-internal, sv-edge]
     labels:
       traefik.enable: "true"
