@@ -38,7 +38,7 @@ JDK 21 en la sesión: `. .\scripts\sv-env.ps1`.
 | Servicio | Perfil | Red | Puerto al host | Notas |
 |---|---|---|---|---|
 | traefik | infra | sv-edge | 80, 443 | v3; sin root (escucha 8080/8443); `web` → `websecure`; TLS mkcert; middlewares `sv-secure-headers`, `sv-compress`, `sv-ratelimit` |
-| postgres | infra | sv-internal (+ sv-host) | 127.0.0.1:55432 (`SV_PG_PORT`) | 18 Debian; databases y roles por servicio (`postgres/init/10-databases.sh`); `pg_hba` solo `samenet` |
+| postgres | infra | sv-internal (+ sv-host) | 127.0.0.1:56432 (`SV_PG_PORT`) | 18 Debian; databases y roles por servicio (`postgres/init/10-databases.sh`); `pg_hba` solo `samenet` |
 | nats | infra | sv-internal (+ sv-host) | 127.0.0.1:54222 / 58222 | JetStream en archivo; un usuario por servicio (`nats/nats-server.conf`) |
 | nats-init | nats-init | sv-internal | — | Job (nats-box) que aplica `nats/streams/*.json`; lo ejecuta `task up` |
 | otel-collector | infra | sv-internal, sv-edge | — | OTLP gRPC 4317 / HTTP 4318 → lgtm; en `sv-edge` para recibir las trazas de Traefik |
@@ -56,7 +56,7 @@ JDK 21 en la sesión: `. .\scripts\sv-env.ps1`.
 - `templates/go-service`: plantilla hexagonal (design §6) con el *walking skeleton* `pings`; tokens `plantillasvc` / `PLANTILLASVC` / `PLANTILLASPEC`. Generador: `templates/nuevo-servicio/main.go` (`task nuevo-servicio`).
 - Cada servicio vive en su repo hermano (`../<svc>`) y aporta `compose.<svc>.yaml`, incluido desde `compose.servicios.yaml`. `task up` no lo usa (funciona sin los repos de servicios); sí `task up:all` y `task servicio:up`.
 - `ping` (repo `../ping`): `https://app.sisventas.localhost/api/ping/pings`; `task e2e` en ese repo recorre Traefik → servicio → outbox → NATS → consumidor y verifica la traza en Tempo. Latencia outbox → PubAck medida en la red Docker (100 eventos): p50 ≈ 3,8 ms, p95 ≈ 6 ms.
-- Windows/Hyper-V reserva rangos de puertos dinámicos (`netsh int ipv4 show excludedportrange protocol=tcp`); si `SV_PG_PORT` cae en uno, Docker no lo publica. Cambiar el puerto en `.env` o por entorno (`SV_PG_PORT=56432 task up`; P-PLT-13).
+- Windows/Hyper-V reserva rangos de puertos dinámicos (`netsh int ipv4 show excludedportrange protocol=tcp`); si `SV_PG_PORT` cae en uno, Docker no lo publica. Por defecto `SV_PG_PORT=56432`; `setup-entorno.ps1` avisa si un puerto de `.env` cae en un rango reservado (P-PLT-13).
 
 ## Memoria medida (PLT-NF2)
 

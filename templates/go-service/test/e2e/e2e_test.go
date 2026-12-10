@@ -107,7 +107,7 @@ func dsn(t *testing.T, rol string) string {
 	u := url.URL{
 		Scheme:   "postgres",
 		User:     url.UserPassword(svc+"_"+rol, pass),
-		Host:     net.JoinHostPort("127.0.0.1", env(t, "SV_PG_PORT", "55432")),
+		Host:     net.JoinHostPort("127.0.0.1", env(t, "SV_PG_PORT", "56432")),
 		Path:     svc,
 		RawQuery: "sslmode=disable",
 	}

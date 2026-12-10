@@ -9,7 +9,7 @@ services:
   postgres:
     networks: [sv-internal, sv-host]
     ports:
-      - "127.0.0.1:${SV_PG_PORT:-55432}:5432"
+      - "127.0.0.1:${SV_PG_PORT:-56432}:5432"
   nats:
     networks: [sv-internal, sv-host]
     ports:

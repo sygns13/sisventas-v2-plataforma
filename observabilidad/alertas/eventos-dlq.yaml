@@ -17,9 +17,8 @@ groups:
             datasourceUid: prometheus
             model:
               refId: A
-              # No increase(): el contador nace con el primer evento a la DLQ (valor 1) y increase() da 0.
-              # Serie sin muestra de hace 5 min → se compara contra 0.
-              expr: sum by (service_name, consumidor) (sv_eventos_dlq_total - (sv_eventos_dlq_total offset 5m or sv_eventos_dlq_total * 0))
+              # libs-go registra la serie en 0 al iniciar cada consumidor (R101): increase() ve el primer evento.
+              expr: sum by (service_name, consumidor) (increase(sv_eventos_dlq_total[5m]))
               instant: true
           - refId: C
             datasourceUid: __expr__

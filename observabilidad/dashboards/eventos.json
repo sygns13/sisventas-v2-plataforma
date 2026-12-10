@@ -72,7 +72,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "sum by (service_name, consumidor) (sv_eventos_dlq_total{service_name=~\"$servicio\"} - (sv_eventos_dlq_total{service_name=~\"$servicio\"} offset 5m or sv_eventos_dlq_total{service_name=~\"$servicio\"} * 0))",
+          "expr": "sum by (service_name, consumidor) (increase(sv_eventos_dlq_total{service_name=~\"$servicio\"}[5m]))",
           "legendFormat": "{{service_name}} / {{consumidor}}"
         }
       ]
