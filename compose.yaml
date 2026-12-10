@@ -1,0 +1,230 @@
+# Compose local de la v2 (design §2-§3, H-PLT-02).
+# Uso: `task up` (perfiles infra + observabilidad). No usar `docker compose` directo sin
+# `--env-file versions.env --env-file .env` (el Taskfile lo hace).
+# Puertos al host: solo Traefik. PostgreSQL y NATS se publican en 127.0.0.1 con compose.puertos.yaml.
+name: sisventas-v2
+
+x-endurecido: &endurecido
+  restart: unless-stopped
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  logging:
+    driver: json-file
+    options: { max-size: "10m", max-file: "3" }
+
+networks:
+  sv-edge:
+    name: sv-edge
+  sv-internal:
+    name: sv-internal
+    internal: true
+
+volumes:
+  sv-pgdata:
+    name: sv-pgdata
+  sv-natsdata:
+    name: sv-natsdata
+  sv-lgtmdata:
+    name: sv-lgtmdata
+
+services:
+  traefik:
+    <<: *endurecido
+    image: ${SV_IMG_TRAEFIK:?falta versions.env}
+    profiles: [infra]
+    user: "65532:65532"
+    # Socket de Docker (root:root 660 en Docker Desktop): acceso por el grupo 0, sin usuario root.
+    group_add: ["0"]
+    read_only: true
+    command: ["traefik", "--configfile=/etc/traefik/traefik.yml"]
+    ports:
+      - "${SV_HTTP_PORT:-80}:8080"
+      - "${SV_HTTPS_PORT:-443}:8443"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - ./traefik/traefik.yml:/etc/traefik/traefik.yml:ro
+      - ./traefik/dinamico:/etc/traefik/dinamico:ro
+      - ./certs:/certs:ro
+    networks: [sv-edge]
+    healthcheck:
+      test: ["CMD", "traefik", "healthcheck", "--configfile=/etc/traefik/traefik.yml"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 5s
+
+  postgres:
+    <<: *endurecido
+    image: ${SV_IMG_POSTGRES:?falta versions.env}
+    profiles: [infra]
+    user: postgres
+    read_only: true
+    tmpfs:
+      - /var/run/postgresql:uid=999,gid=999,mode=2775
+      - /tmp
+    shm_size: 128m
+    command:
+      - postgres
+      - -c
+      - hba_file=/etc/postgresql/pg_hba.conf
+      - -c
+      - password_encryption=scram-sha-256
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${SV_PG_SUPERUSER_PASSWORD:?falta .env (task env)}
+      # Debe coincidir con los bloques SV_PG_<SVC>_* de .env.example (ADR-006 + ping)
+      SV_PG_SERVICIOS: organizacion catalogo clientes precios inventario compras ventas caja facturacion reportes identidad ping
+      SV_PG_ORGANIZACION_OWNER_PASSWORD: ${SV_PG_ORGANIZACION_OWNER_PASSWORD:?}
+      SV_PG_ORGANIZACION_APP_PASSWORD: ${SV_PG_ORGANIZACION_APP_PASSWORD:?}
+      SV_PG_ORGANIZACION_RELAY_PASSWORD: ${SV_PG_ORGANIZACION_RELAY_PASSWORD:?}
+      SV_PG_CATALOGO_OWNER_PASSWORD: ${SV_PG_CATALOGO_OWNER_PASSWORD:?}
+      SV_PG_CATALOGO_APP_PASSWORD: ${SV_PG_CATALOGO_APP_PASSWORD:?}
+      SV_PG_CATALOGO_RELAY_PASSWORD: ${SV_PG_CATALOGO_RELAY_PASSWORD:?}
+      SV_PG_CLIENTES_OWNER_PASSWORD: ${SV_PG_CLIENTES_OWNER_PASSWORD:?}
+      SV_PG_CLIENTES_APP_PASSWORD: ${SV_PG_CLIENTES_APP_PASSWORD:?}
+      SV_PG_CLIENTES_RELAY_PASSWORD: ${SV_PG_CLIENTES_RELAY_PASSWORD:?}
+      SV_PG_PRECIOS_OWNER_PASSWORD: ${SV_PG_PRECIOS_OWNER_PASSWORD:?}
+      SV_PG_PRECIOS_APP_PASSWORD: ${SV_PG_PRECIOS_APP_PASSWORD:?}
+      SV_PG_PRECIOS_RELAY_PASSWORD: ${SV_PG_PRECIOS_RELAY_PASSWORD:?}
+      SV_PG_INVENTARIO_OWNER_PASSWORD: ${SV_PG_INVENTARIO_OWNER_PASSWORD:?}
+      SV_PG_INVENTARIO_APP_PASSWORD: ${SV_PG_INVENTARIO_APP_PASSWORD:?}
+      SV_PG_INVENTARIO_RELAY_PASSWORD: ${SV_PG_INVENTARIO_RELAY_PASSWORD:?}
+      SV_PG_COMPRAS_OWNER_PASSWORD: ${SV_PG_COMPRAS_OWNER_PASSWORD:?}
+      SV_PG_COMPRAS_APP_PASSWORD: ${SV_PG_COMPRAS_APP_PASSWORD:?}
+      SV_PG_COMPRAS_RELAY_PASSWORD: ${SV_PG_COMPRAS_RELAY_PASSWORD:?}
+      SV_PG_VENTAS_OWNER_PASSWORD: ${SV_PG_VENTAS_OWNER_PASSWORD:?}
+      SV_PG_VENTAS_APP_PASSWORD: ${SV_PG_VENTAS_APP_PASSWORD:?}
+      SV_PG_VENTAS_RELAY_PASSWORD: ${SV_PG_VENTAS_RELAY_PASSWORD:?}
+      SV_PG_CAJA_OWNER_PASSWORD: ${SV_PG_CAJA_OWNER_PASSWORD:?}
+      SV_PG_CAJA_APP_PASSWORD: ${SV_PG_CAJA_APP_PASSWORD:?}
+      SV_PG_CAJA_RELAY_PASSWORD: ${SV_PG_CAJA_RELAY_PASSWORD:?}
+      SV_PG_FACTURACION_OWNER_PASSWORD: ${SV_PG_FACTURACION_OWNER_PASSWORD:?}
+      SV_PG_FACTURACION_APP_PASSWORD: ${SV_PG_FACTURACION_APP_PASSWORD:?}
+      SV_PG_FACTURACION_RELAY_PASSWORD: ${SV_PG_FACTURACION_RELAY_PASSWORD:?}
+      SV_PG_REPORTES_OWNER_PASSWORD: ${SV_PG_REPORTES_OWNER_PASSWORD:?}
+      SV_PG_REPORTES_APP_PASSWORD: ${SV_PG_REPORTES_APP_PASSWORD:?}
+      SV_PG_REPORTES_RELAY_PASSWORD: ${SV_PG_REPORTES_RELAY_PASSWORD:?}
+      SV_PG_IDENTIDAD_OWNER_PASSWORD: ${SV_PG_IDENTIDAD_OWNER_PASSWORD:?}
+      SV_PG_IDENTIDAD_APP_PASSWORD: ${SV_PG_IDENTIDAD_APP_PASSWORD:?}
+      SV_PG_IDENTIDAD_RELAY_PASSWORD: ${SV_PG_IDENTIDAD_RELAY_PASSWORD:?}
+      SV_PG_PING_OWNER_PASSWORD: ${SV_PG_PING_OWNER_PASSWORD:?}
+      SV_PG_PING_APP_PASSWORD: ${SV_PG_PING_APP_PASSWORD:?}
+      SV_PG_PING_RELAY_PASSWORD: ${SV_PG_PING_RELAY_PASSWORD:?}
+    volumes:
+      # PostgreSQL 18: el volumen va en /var/lib/postgresql (PGDATA = /var/lib/postgresql/18/docker)
+      - sv-pgdata:/var/lib/postgresql
+      - ./postgres/init:/docker-entrypoint-initdb.d:ro
+      - ./postgres/pg_hba.conf:/etc/postgresql/pg_hba.conf:ro
+    networks: [sv-internal]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d postgres -h 127.0.0.1"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 20s
+
+  nats:
+    <<: *endurecido
+    build:
+      context: ./nats
+      args:
+        SV_IMG_NATS: ${SV_IMG_NATS:?falta versions.env}
+    image: sisventas-v2/nats:local
+    profiles: [infra]
+    read_only: true
+    command: ["nats-server", "--config", "/etc/nats/sv.conf"]
+    environment:
+      SV_NATS_SYS_PASSWORD: ${SV_NATS_SYS_PASSWORD:?falta .env (task env)}
+      SV_NATS_ADMIN_PASSWORD: ${SV_NATS_ADMIN_PASSWORD:?}
+      SV_NATS_ORGANIZACION_PASSWORD: ${SV_NATS_ORGANIZACION_PASSWORD:?}
+      SV_NATS_CATALOGO_PASSWORD: ${SV_NATS_CATALOGO_PASSWORD:?}
+      SV_NATS_CLIENTES_PASSWORD: ${SV_NATS_CLIENTES_PASSWORD:?}
+      SV_NATS_PRECIOS_PASSWORD: ${SV_NATS_PRECIOS_PASSWORD:?}
+      SV_NATS_INVENTARIO_PASSWORD: ${SV_NATS_INVENTARIO_PASSWORD:?}
+      SV_NATS_COMPRAS_PASSWORD: ${SV_NATS_COMPRAS_PASSWORD:?}
+      SV_NATS_VENTAS_PASSWORD: ${SV_NATS_VENTAS_PASSWORD:?}
+      SV_NATS_CAJA_PASSWORD: ${SV_NATS_CAJA_PASSWORD:?}
+      SV_NATS_FACTURACION_PASSWORD: ${SV_NATS_FACTURACION_PASSWORD:?}
+      SV_NATS_REPORTES_PASSWORD: ${SV_NATS_REPORTES_PASSWORD:?}
+      SV_NATS_PING_PASSWORD: ${SV_NATS_PING_PASSWORD:?}
+      SV_NATS_GRAPHQL_PASSWORD: ${SV_NATS_GRAPHQL_PASSWORD:?}
+    volumes:
+      - sv-natsdata:/data
+      - ./nats/nats-server.conf:/etc/nats/sv.conf:ro
+    networks: [sv-internal]
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8222/healthz?js-enabled-only=true"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 5s
+
+  nats-init:
+    <<: *endurecido
+    # Job de una sola ejecución: perfil propio para que `up --wait` no lo cuente (carrera de compose
+    # con contenedores que terminan). `task up` / `task nats:streams` lo ejecutan con `compose run --rm`.
+    image: ${SV_IMG_NATS_BOX:?falta versions.env}
+    profiles: [nats-init]
+    restart: "no"
+    user: "1000:1000"
+    read_only: true
+    tmpfs: [/tmp]
+    depends_on:
+      nats: { condition: service_healthy }
+    environment:
+      HOME: /tmp
+      NATS_URL: nats://nats:4222
+      NATS_USER: admin
+      NATS_PASSWORD: ${SV_NATS_ADMIN_PASSWORD:?}
+    working_dir: /tmp
+    entrypoint: ["sh", "/aplicar-streams.sh"]
+    volumes:
+      - ./nats/aplicar-streams.sh:/aplicar-streams.sh:ro
+      - ./nats/streams:/streams:ro
+    networks: [sv-internal]
+
+  otel-collector:
+    <<: *endurecido
+    build:
+      context: ./observabilidad/otel-collector
+      args:
+        SV_IMG_OTEL_COLLECTOR: ${SV_IMG_OTEL_COLLECTOR:?falta versions.env}
+        SV_IMG_BUSYBOX: ${SV_IMG_BUSYBOX:?falta versions.env}
+    image: sisventas-v2/otel-collector:local
+    profiles: [infra]
+    read_only: true
+    command: ["--config=/etc/otelcol/config.yaml"]
+    environment:
+      SV_ENV: ${SV_ENV:-local}
+    volumes:
+      - ./observabilidad/otel-collector/config.yaml:/etc/otelcol/config.yaml:ro
+    networks: [sv-internal]
+    healthcheck:
+      test: ["CMD", "/busybox", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:13133/"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 5s
+
+  lgtm:
+    # Solo local (ADR-020). Imagen todo-en-uno; corre como root (no soporta otro usuario).
+    restart: unless-stopped
+    image: ${SV_IMG_LGTM:?falta versions.env}
+    profiles: [observabilidad]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      GF_SERVER_ROOT_URL: https://grafana.${SV_DOMINIO:-sisventas.localhost}
+    volumes:
+      - sv-lgtmdata:/data
+    networks: [sv-internal, sv-edge]
+    labels:
+      traefik.enable: "true"
+      traefik.http.routers.grafana.rule: Host(`grafana.${SV_DOMINIO:-sisventas.localhost}`)
+      traefik.http.routers.grafana.entrypoints: websecure
+      traefik.http.services.grafana.loadbalancer.server.port: "3000"
+    healthcheck:
+      test: ["CMD", "/otel-lgtm/docker/healthcheck.sh"]
+      interval: 10s
+      timeout: 5s
+      retries: 18
+      start_period: 30s

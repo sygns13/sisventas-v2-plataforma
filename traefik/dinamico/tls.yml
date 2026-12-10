@@ -1,0 +1,12 @@
+# TLS local: certificado comodín *.sisventas.localhost generado con mkcert (`task certs`).
+# Los archivos viven en certs/ (fuera de git) y se montan en /certs.
+tls:
+  stores:
+    default:
+      defaultCertificate:
+        certFile: /certs/sisventas.localhost.pem
+        keyFile: /certs/sisventas.localhost-key.pem
+  options:
+    default:
+      minVersion: VersionTLS12
+      sniStrict: false

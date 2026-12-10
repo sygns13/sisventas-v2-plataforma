@@ -1,0 +1,19 @@
+{
+  "name": "PRECIOS",
+  "description": "Eventos del contexto precios (ADR-015). Retención 30 días",
+  "subjects": ["sv.precios.>"],
+  "retention": "limits",
+  "max_age": 2592000000000000,
+  "max_msgs": -1,
+  "max_bytes": -1,
+  "max_msg_size": -1,
+  "max_msgs_per_subject": -1,
+  "max_consumers": -1,
+  "discard": "old",
+  "storage": "file",
+  "num_replicas": 1,
+  "duplicate_window": 120000000000,
+  "allow_direct": true,
+  "deny_delete": true,
+  "deny_purge": false
+}

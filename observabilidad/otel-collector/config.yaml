@@ -1,0 +1,49 @@
+# OTel Collector de la v2 (ADR-020, design §3): recibe OTLP y exporta a LGTM.
+extensions:
+  health_check:
+    endpoint: 0.0.0.0:13133
+
+receivers:
+  otlp:
+    protocols:
+      grpc:
+        endpoint: 0.0.0.0:4317
+      http:
+        endpoint: 0.0.0.0:4318
+
+processors:
+  memory_limiter:
+    check_interval: 1s
+    limit_mib: 200
+    spike_limit_mib: 50
+  resource/entorno:
+    attributes:
+      - key: deployment.environment.name
+        value: ${env:SV_ENV}
+        action: upsert
+  batch: {}
+
+exporters:
+  otlp_grpc/lgtm:
+    endpoint: lgtm:4317
+    tls:
+      insecure: true
+
+service:
+  extensions: [health_check]
+  telemetry:
+    logs:
+      encoding: json
+  pipelines:
+    traces:
+      receivers: [otlp]
+      processors: [memory_limiter, resource/entorno, batch]
+      exporters: [otlp_grpc/lgtm]
+    metrics:
+      receivers: [otlp]
+      processors: [memory_limiter, resource/entorno, batch]
+      exporters: [otlp_grpc/lgtm]
+    logs:
+      receivers: [otlp]
+      processors: [memory_limiter, resource/entorno, batch]
+      exporters: [otlp_grpc/lgtm]

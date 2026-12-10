@@ -11,12 +11,20 @@ Repo de orquestación de la v2 (ADR-018): compose local y de producción, Traefi
 - `.\scripts\setup-entorno.ps1` — verificar/instalar herramientas (`-NoInstalar` solo verifica).
 - `. .\scripts\sv-env.ps1` — JDK 21 en la sesión actual.
 - `gitleaks detect` — escaneo de secretos.
-- Compose y `task`: se agregan en T2.
+- `task env` / `task certs` — `.env` con contraseñas aleatorias / CA mkcert + certificado `*.sisventas.localhost`.
+- `task up` / `task down` / `task down:volumes` — ciclo de vida (perfiles infra + observabilidad). `task down -v` NO borra volúmenes (`-v` = verbose de task).
+- `task smoke:infra` — humo del perfil infra (salud, roles, streams, puertos, HTTPS). Correrlo tras cualquier cambio de compose/init.
+- `task db:psql SVC=<svc> [ROL=app|owner|relay] [-- -c "..."]`, `task nats:streams`, `task logs -- <svc>`, `task ps`.
+- `docker compose` directo siempre con `--env-file versions.env --env-file .env` (lo hace el Taskfile).
 
 ## Arquitectura
 
 - `scripts/`: `setup-entorno.ps1` (verifica/instala herramientas, idempotente) y `sv-env.ps1` (JDK 21 solo en la sesión; no toca `JAVA_HOME` global).
-- Pendiente: `compose.yaml` (T2), `templates/go-service` + `ping` (T7), `.github/workflows/` reutilizables (T8), perfil de producción (T10).
+- `compose.yaml` (+ `compose.puertos.yaml`, puertos opcionales en 127.0.0.1): traefik, postgres, nats, nats-init (perfil propio; `up --wait` falla con jobs que terminan), otel-collector, lgtm. Redes `sv-edge`, `sv-internal` (internal), `sv-host`.
+- `traefik/` (estático + `dinamico/`), `postgres/init/10-databases.sh` + `pg_hba.conf`, `nats/` (conf, Dockerfile sin root, `streams/*.json`, `aplicar-streams.sh`), `observabilidad/` (collector con busybox para healthcheck, `dashboards/`).
+- Servicios nuevos: agregar a `SV_PG_SERVICIOS` (compose), bloque de contraseñas en `.env.example` + `environment` de postgres, usuario en `nats-server.conf` y stream en `nats/streams/`.
+- `versions.env`: imágenes de terceros fijadas. Scripts `.ps1` compatibles con PowerShell 5.1 y pwsh (UTF-8 con BOM).
+- Pendiente: `templates/go-service` + `ping` (T7), `.github/workflows/` reutilizables (T8), perfil de producción (T10).
 
 ## Reglas de oro
 

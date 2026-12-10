@@ -1,0 +1,21 @@
+# Middlewares comunes (design §3). sv-forwardauth se agrega en 02-identidad (ADR-019).
+http:
+  middlewares:
+    sv-secure-headers:
+      headers:
+        stsSeconds: 31536000
+        stsIncludeSubdomains: true
+        contentTypeNosniff: true
+        frameDeny: true
+        referrerPolicy: strict-origin-when-cross-origin
+        browserXssFilter: false
+        customResponseHeaders:
+          Server: ""
+          X-Powered-By: ""
+    sv-compress:
+      compress: {}
+    sv-ratelimit:
+      rateLimit:
+        average: 100
+        burst: 200
+        period: 1s

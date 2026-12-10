@@ -1,0 +1,103 @@
+# Ejecutor de tareas de plataforma (go-task, design §3). Funciona en Windows (PowerShell 5.1) y Linux/CI (pwsh).
+version: "3"
+
+dotenv: [".env", "versions.env"]
+
+vars:
+  PS: '{{if eq OS "windows"}}powershell{{else}}pwsh{{end}} -NoProfile -ExecutionPolicy Bypass -File'
+  COMPOSE: >-
+    docker compose --env-file versions.env --env-file .env -f compose.yaml
+    {{if ne (default "1" .SV_PUBLICAR_PUERTOS) "0"}}-f compose.puertos.yaml{{end}}
+  PERFILES: --profile infra --profile observabilidad
+  CERT_DIR: certs
+  DOMINIO: '{{default "sisventas.localhost" .SV_DOMINIO}}'
+
+tasks:
+  default:
+    cmds: [task --list]
+    silent: true
+
+  setup:
+    desc: Verifica e instala herramientas (setup-entorno.ps1) y genera .env y certificados
+    cmds:
+      - "{{.PS}} scripts/setup-entorno.ps1 {{.CLI_ARGS}}"
+      - task: env
+      - task: certs
+
+  env:
+    desc: Genera .env desde .env.example con contraseñas aleatorias (no cambia las existentes)
+    cmds:
+      - "{{.PS}} scripts/generar-env.ps1"
+
+  certs:
+    desc: "CA local (mkcert -install) y certificado comodín *.{{.DOMINIO}} en certs/"
+    status:
+      - test -f {{.CERT_DIR}}/{{.DOMINIO}}.pem
+      - test -f {{.CERT_DIR}}/{{.DOMINIO}}-key.pem
+    cmds:
+      - mkcert -install
+      - mkdir -p {{.CERT_DIR}}
+      - mkcert -cert-file {{.CERT_DIR}}/{{.DOMINIO}}.pem -key-file {{.CERT_DIR}}/{{.DOMINIO}}-key.pem "*.{{.DOMINIO}}" "{{.DOMINIO}}" localhost 127.0.0.1
+
+  up:
+    desc: Levanta perfiles infra + observabilidad y espera a que estén healthy (máx. 120 s)
+    deps: [env, certs]
+    cmds:
+      - "{{.COMPOSE}} {{.PERFILES}} up -d --build --wait --wait-timeout 120"
+      - task: nats:streams
+      - "{{.COMPOSE}} {{.PERFILES}} ps"
+
+  up:all:
+    desc: Levanta todos los perfiles disponibles
+    deps: [env, certs]
+    cmds:
+      - "{{.COMPOSE}} {{.PERFILES}} --profile identidad --profile servicios up -d --build --wait --wait-timeout 180"
+      - task: nats:streams
+
+  down:
+    desc: "Detiene la v2. Volúmenes: `task down -- -v` o `task down:volumes` (`-v` solo es el verbose de task)"
+    cmds:
+      - "{{.COMPOSE}} --profile '*' down --remove-orphans {{.CLI_ARGS}}"
+
+  down:volumes:
+    desc: Detiene la v2 y borra sus volúmenes (sv-pgdata, sv-natsdata, sv-lgtmdata). No toca otros proyectos
+    cmds:
+      - "{{.COMPOSE}} --profile '*' down --remove-orphans -v"
+
+  logs:
+    desc: "Logs (task logs -- <servicio>)"
+    interactive: true
+    cmds:
+      - "{{.COMPOSE}} --profile '*' logs -f --tail 200 {{.CLI_ARGS}}"
+
+  ps:
+    desc: Estado de los contenedores de la v2
+    cmds:
+      - "{{.COMPOSE}} --profile '*' ps"
+
+  db:psql:
+    desc: "Consola SQL de un servicio: task db:psql SVC=ventas [ROL=app|owner|relay] [-- -c 'select 1']"
+    interactive: true
+    requires:
+      vars: [SVC]
+    vars:
+      ROL: '{{default "app" .ROL}}'
+      PASS_VAR: 'SV_PG_{{upper .SVC}}_{{upper .ROL}}_PASSWORD'
+      PASS: '{{index . .PASS_VAR}}'
+    preconditions:
+      - sh: '[ -n "{{.PASS}}" ]'
+        msg: "No existe {{.PASS_VAR}} en .env (¿SVC válido?)"
+    env:
+      PGPASSWORD: "{{.PASS}}"   # se pasa por entorno para no mostrarlo en el eco del comando
+    cmds:
+      - "{{.COMPOSE}} exec -e PGPASSWORD postgres psql -h 127.0.0.1 -U {{.SVC}}_{{.ROL}} -d {{.SVC}} {{.CLI_ARGS}}"
+
+  nats:streams:
+    desc: Crea o actualiza los streams de nats/streams/ (idempotente)
+    cmds:
+      - "{{.COMPOSE}} --profile infra --profile nats-init run --rm --no-deps nats-init"
+
+  smoke:infra:
+    desc: "Humo: salud, roles (_app sin DDL), streams y puertos publicados"
+    cmds:
+      - "{{.PS}} scripts/smoke-infra.ps1"
