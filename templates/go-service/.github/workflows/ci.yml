@@ -1,0 +1,12 @@
+# CI del servicio: usa el flujo reutilizable de plataforma (01-plataforma design §7, T8).
+name: ci
+on:
+  pull_request:
+  push:
+    branches: [master]
+jobs:
+  go:
+    uses: sygns13/sisventas-v2-plataforma/.github/workflows/go.yml@v1
+    with:
+      servicio: plantillasvc
+    secrets: inherit

@@ -1,0 +1,56 @@
+# Fragmento de compose de plantillasvc (perfil servicios). Lo incluye plataforma/compose.servicios.yaml
+# con `include:`; las variables salen de plataforma/versions.env y plataforma/.env.
+# Levantar: `task up` (en este repo) o `task servicio:up SVC=plantillasvc` (en plataforma).
+services:
+  plantillasvc:
+    build:
+      context: .
+      additional_contexts:
+        libs-go: ../libs-go
+      args:
+        SV_IMG_GO: ${SV_IMG_GO:?falta plataforma/versions.env}
+        SV_IMG_DISTROLESS: ${SV_IMG_DISTROLESS:?falta plataforma/versions.env}
+    image: sisventas-v2/plantillasvc:local
+    profiles: [servicios]
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "3" }
+    environment:
+      SV_ENV: ${SV_ENV:-local}
+      SV_VERSION: local
+      SV_OTEL_ENDPOINT: http://otel-collector:4317
+      SV_HTTP_ADDR: ":8080"
+      # TEMPORAL (sin auth hasta 02-identidad T6): tenant desde X-Tenant-Id. Solo local/ci.
+      SV_TENANT_CABECERA: "true"
+      SV_PG_DSN_APP: postgres://plantillasvc_app:${SV_PG_PLANTILLASVC_APP_PASSWORD:?falta plataforma/.env}@postgres:5432/plantillasvc?sslmode=disable
+      SV_PG_DSN_OWNER: postgres://plantillasvc_owner:${SV_PG_PLANTILLASVC_OWNER_PASSWORD:?}@postgres:5432/plantillasvc?sslmode=disable
+      SV_PG_DSN_RELAY: postgres://plantillasvc_relay:${SV_PG_PLANTILLASVC_RELAY_PASSWORD:?}@postgres:5432/plantillasvc?sslmode=disable
+      SV_NATS_URL: nats://nats:4222
+      SV_NATS_USER: plantillasvc
+      SV_NATS_PASSWORD: ${SV_NATS_PLANTILLASVC_PASSWORD:?}
+    networks: [sv-edge, sv-internal]
+    labels:
+      traefik.enable: "true"
+      traefik.http.routers.plantillasvc.rule: Host(`app.${SV_DOMINIO:-sisventas.localhost}`) && PathPrefix(`/api/plantillasvc`)
+      traefik.http.routers.plantillasvc.entrypoints: websecure
+      traefik.http.routers.plantillasvc.middlewares: sv-ratelimit@file
+      traefik.http.services.plantillasvc.loadbalancer.server.port: "8080"
+    healthcheck:
+      test: ["CMD", "/plantillasvc", "salud"]
+      interval: 5s
+      timeout: 4s
+      retries: 20
+      start_period: 10s
+    mem_limit: 128m
+
+networks:
+  sv-edge:
+    name: sv-edge
+    external: true
+  sv-internal:
+    name: sv-internal
+    external: true

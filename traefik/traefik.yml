@@ -49,3 +49,13 @@ accessLog:
 
 api:
   dashboard: false
+
+# Trazas OTLP al collector (H-PLT-06): Traefik continúa el traceparent entrante o abre la traza,
+# y lo propaga al servicio. Sin cabeceras capturadas (pueden llevar datos personales).
+tracing:
+  serviceName: traefik
+  sampleRate: 1.0
+  otlp:
+    grpc:
+      endpoint: otel-collector:4317
+      insecure: true

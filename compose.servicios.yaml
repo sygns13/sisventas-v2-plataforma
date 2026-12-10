@@ -1,0 +1,7 @@
+# Servicios de la v2 (perfil servicios, design §3). Cada servicio aporta su fragmento compose.<svc>.yaml
+# en su repo (hermano de plataforma). Solo lo usan `task up:all` y `task servicio:up SVC=x`;
+# `task up` (infra + observabilidad) no lo necesita, así funciona sin los repos de servicios.
+# Agregar uno: `task nuevo-servicio NOMBRE=x` lista los pasos (incluida la línea de aquí).
+include:
+  - path: ../ping/compose.ping.yaml
+    env_file: [versions.env, .env]

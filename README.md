@@ -30,22 +30,33 @@ JDK 21 en la sesión: `. .\scripts\sv-env.ps1`.
 | `task db:psql SVC=ventas [ROL=app\|owner\|relay]` | `psql` dentro del contenedor con el rol del servicio (`-- -c "select 1"` para un comando) |
 | `task nats:streams` | Crea o actualiza los streams de `nats/streams/` (idempotente) |
 | `task smoke:infra` | Prueba de humo del perfil infra |
+| `task servicio:up SVC=ping` | Construye y levanta un servicio (perfil `servicios`, `compose.servicios.yaml`) sobre el stack ya levantado |
+| `task nuevo-servicio NOMBRE=x [SPEC=04-catalogo]` | Genera el repo `../x` desde `templates/go-service` (git init + primer commit) y lista lo que falta en plataforma |
 
 ## Componentes
 
 | Servicio | Perfil | Red | Puerto al host | Notas |
 |---|---|---|---|---|
 | traefik | infra | sv-edge | 80, 443 | v3; sin root (escucha 8080/8443); `web` → `websecure`; TLS mkcert; middlewares `sv-secure-headers`, `sv-compress`, `sv-ratelimit` |
-| postgres | infra | sv-internal (+ sv-host) | 127.0.0.1:55432 (`SV_PG_PORT`) | 18 Debian; databases y roles por servicio (`postgres/init/10-databases.sh`); `pg_hba` solo `samenet` |
+| postgres | infra | sv-internal (+ sv-host) | 127.0.0.1:56432 (`SV_PG_PORT`) | 18 Debian; databases y roles por servicio (`postgres/init/10-databases.sh`); `pg_hba` solo `samenet` |
 | nats | infra | sv-internal (+ sv-host) | 127.0.0.1:54222 / 58222 | JetStream en archivo; un usuario por servicio (`nats/nats-server.conf`) |
 | nats-init | nats-init | sv-internal | — | Job (nats-box) que aplica `nats/streams/*.json`; lo ejecuta `task up` |
-| otel-collector | infra | sv-internal | — | OTLP gRPC 4317 / HTTP 4318 → lgtm |
+| otel-collector | infra | sv-internal, sv-edge | — | OTLP gRPC 4317 / HTTP 4318 → lgtm; en `sv-edge` para recibir las trazas de Traefik |
 | lgtm | observabilidad | sv-internal, sv-edge | — (vía Traefik) | Solo local; corre como root (limitación de la imagen) |
 
 - `sv-internal` es `internal: true` (sin salida ni puertos). Los puertos de PostgreSQL y NATS se publican con `compose.puertos.yaml` (red `sv-host`), activado por `SV_PUBLICAR_PUERTOS=1`.
 - Databases (ADR-006): `organizacion`, `catalogo`, `clientes`, `precios`, `inventario`, `compras`, `ventas`, `caja`, `facturacion`, `reportes`, `identidad`, `ping`. Roles: `<svc>_owner` (dueño, DDL), `<svc>_app` (DML, NOBYPASSRLS, sin DDL), `<svc>_relay` (BYPASSRLS, sin DDL; recibe permisos sobre `outbox` en la migración 0001).
 - Streams: un stream por contexto (`sv.<ctx>.>`, 30 días) + `PING` + `DLQ` (`sv.dlq.>`, 90 días). Ventana de duplicados de 2 min.
-- Versiones fijadas en `versions.env` (PLT-NF4).
+- Versiones fijadas en `versions.env` (PLT-NF4), también las de compilación de servicios Go (`SV_IMG_GO`, `SV_IMG_DISTROLESS` por digest, `SV_IMG_SQLC`, `SV_IMG_GOLANGCI`).
+- Trazas: Traefik exporta OTLP al collector (`tracing` en `traefik/traefik.yml`) y continúa el `traceparent` entrante; la traza de una petición va de Traefik al consumidor del evento (H-PLT-06).
+- Tableros y alertas versionados: `observabilidad/dashboards/*.json` (carpeta `sisventas-v2` en Grafana) y `observabilidad/alertas/*.yaml` (Grafana Alerting; `eventos-dlq.yaml`: eventos en la DLQ en 5 min, R87).
+
+## Servicios y plantilla Go (T7)
+
+- `templates/go-service`: plantilla hexagonal (design §6) con el *walking skeleton* `pings`; tokens `plantillasvc` / `PLANTILLASVC` / `PLANTILLASPEC`. Generador: `templates/nuevo-servicio/main.go` (`task nuevo-servicio`).
+- Cada servicio vive en su repo hermano (`../<svc>`) y aporta `compose.<svc>.yaml`, incluido desde `compose.servicios.yaml`. `task up` no lo usa (funciona sin los repos de servicios); sí `task up:all` y `task servicio:up`.
+- `ping` (repo `../ping`): `https://app.sisventas.localhost/api/ping/pings`; `task e2e` en ese repo recorre Traefik → servicio → outbox → NATS → consumidor y verifica la traza en Tempo. Latencia outbox → PubAck medida en la red Docker (100 eventos): p50 ≈ 3,8 ms, p95 ≈ 6 ms.
+- Windows/Hyper-V reserva rangos de puertos dinámicos (`netsh int ipv4 show excludedportrange protocol=tcp`); si `SV_PG_PORT` cae en uno, Docker no lo publica. Por defecto `SV_PG_PORT=56432`; `setup-entorno.ps1` avisa si un puerto de `.env` cae en un rango reservado (P-PLT-13).
 
 ## Memoria medida (PLT-NF2)
 
@@ -59,5 +70,6 @@ Medido el 2026-12-09 con `docker stats`, 60 s después de `task up`, sin carga (
 | otel-collector | 41,1 MiB |
 | lgtm (Grafana, Loki, Tempo, Prometheus, Pyroscope) | 506,2 MiB |
 | **Total** | **≈ 620 MiB** |
+| ping (T7, 2026-12-10, tras la e2e; `mem_limit` 128 MiB) | 17,0 MiB |
 
 Arranque de `task up` desde volúmenes vacíos (imágenes ya descargadas): 21–27 s en 4 rondas (meta < 2 min, PLT-NF1).

@@ -1,0 +1,38 @@
+# Alerta de la DLQ (H-PLT-04, R87): algún consumidor mandó eventos a sv.dlq.<consumidor> en los últimos 5 min.
+# Métrica sv.eventos.dlq de libs-go/eventos (Prometheus: sv_eventos_dlq_total{consumidor}).
+# Canal de aviso: pendiente en T10 (en local queda la política por defecto de Grafana).
+apiVersion: 1
+groups:
+  - orgId: 1
+    name: sv-eventos
+    folder: sisventas-v2
+    interval: 1m
+    rules:
+      - uid: sv-eventos-dlq
+        title: Eventos en la DLQ
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              # libs-go registra la serie en 0 al iniciar cada consumidor (R101): increase() ve el primer evento.
+              expr: sum by (service_name, consumidor) (increase(sv_eventos_dlq_total[5m]))
+              instant: true
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: gt, params: [0] }
+        noDataState: OK
+        execErrState: Error
+        for: 0s
+        labels:
+          severidad: alta
+        annotations:
+          summary: "Eventos en la DLQ: {{ $labels.service_name }} / {{ $labels.consumidor }}"
+          description: "El consumidor {{ $labels.consumidor }} envió eventos a sv.dlq.{{ $labels.consumidor }} en los últimos 5 min. Revisar el stream DLQ (task nats:streams / nats stream view DLQ) y los logs del servicio."

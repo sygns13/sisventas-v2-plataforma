@@ -346,14 +346,27 @@ function Get-OcupantePuerto {
     return $nombre
 }
 
+# Rangos TCP que Windows/Hyper-V reserva (dinámicos: pueden cambiar tras reiniciar). Docker no
+# puede publicar un puerto dentro de ellos (P-PLT-13). Salida de netsh: líneas "inicio  fin [*]".
+function Get-RangosExcluidos {
+    $r = Invoke-Nativo 'netsh' @('int', 'ipv4', 'show', 'excludedportrange', 'protocol=tcp')
+    $rangos = @()
+    if ($r.Codigo -ne 0) { return $rangos }
+    foreach ($l in $r.Lineas) {
+        if ($l -match '^\s*(\d+)\s+(\d+)') { $rangos += , @([int]$Matches[1], [int]$Matches[2]) }
+    }
+    return $rangos
+}
+
 function Test-Puertos {
+    $rangosExcluidos = Get-RangosExcluidos
     $envPresente = Test-Path -LiteralPath $EnvFile
     $vals = Read-DotEnv $EnvFile
     $origen = if ($envPresente) { '.env' } else { 'por defecto (.env aún no existe)' }
     $puertos = @(
         @{ Var = $null; Defecto = 80; Uso = 'Traefik HTTP' },
         @{ Var = $null; Defecto = 443; Uso = 'Traefik HTTPS' },
-        @{ Var = 'SV_PG_PORT'; Defecto = 55432; Uso = 'PostgreSQL (opcional)' },
+        @{ Var = 'SV_PG_PORT'; Defecto = 56432; Uso = 'PostgreSQL (opcional)' },
         @{ Var = 'SV_NATS_PORT'; Defecto = 54222; Uso = 'NATS (opcional)' },
         @{ Var = 'SV_NATS_MON'; Defecto = 58222; Uso = 'NATS monitor (opcional)' }
     )
@@ -365,6 +378,11 @@ function Test-Puertos {
 
         if ($puerto -in $script:PuertosProhibidos) {
             Add-Resultado $etiqueta 'ERROR' "Puerto reservado por otros proyectos ($($script:PuertosProhibidos -join ', ')); $cambio"
+            continue
+        }
+        $rango = $rangosExcluidos | Where-Object { $puerto -ge $_[0] -and $puerto -le $_[1] } | Select-Object -First 1
+        if ($rango) {
+            Add-Resultado $etiqueta 'ERROR' "Windows/Hyper-V reserva el rango $($rango[0])-$($rango[1]) (netsh int ipv4 show excludedportrange protocol=tcp): Docker no puede publicarlo; $cambio"
             continue
         }
         $ocupante = Get-OcupantePuerto $puerto

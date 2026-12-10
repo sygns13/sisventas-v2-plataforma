@@ -15,6 +15,8 @@ Repo de orquestación de la v2 (ADR-018): compose local y de producción, Traefi
 - `task up` / `task down` / `task down:volumes` — ciclo de vida (perfiles infra + observabilidad). `task down -v` NO borra volúmenes (`-v` = verbose de task).
 - `task smoke:infra` — humo del perfil infra (salud, roles, streams, puertos, HTTPS). Correrlo tras cualquier cambio de compose/init.
 - `task db:psql SVC=<svc> [ROL=app|owner|relay] [-- -c "..."]`, `task nats:streams`, `task logs -- <svc>`, `task ps`.
+- `task nuevo-servicio NOMBRE=x [SPEC=NN-spec]` — genera `../x` desde `templates/go-service` y lista lo pendiente en plataforma. `task servicio:up SVC=x` — construye y levanta un servicio (perfil `servicios`). E2E de un servicio: `task e2e` en su repo (p. ej. `../ping`).
+- Cambios de la plantilla: probar regenerando `ping` (`../ping` debe estar vacío o no existir: `task nuevo-servicio NOMBRE=ping SPEC=01-plataforma -- -sin-git`) y corriendo `go vet`, `task test:integracion`, `task lint` y `task e2e`.
 - `docker compose` directo siempre con `--env-file versions.env --env-file .env` (lo hace el Taskfile).
 
 ## Arquitectura
@@ -22,9 +24,12 @@ Repo de orquestación de la v2 (ADR-018): compose local y de producción, Traefi
 - `scripts/`: `setup-entorno.ps1` (verifica/instala herramientas, idempotente) y `sv-env.ps1` (JDK 21 solo en la sesión; no toca `JAVA_HOME` global).
 - `compose.yaml` (+ `compose.puertos.yaml`, puertos opcionales en 127.0.0.1): traefik, postgres, nats, nats-init (perfil propio; `up --wait` falla con jobs que terminan), otel-collector, lgtm. Redes `sv-edge`, `sv-internal` (internal), `sv-host`.
 - `traefik/` (estático + `dinamico/`), `postgres/init/10-databases.sh` + `pg_hba.conf`, `nats/` (conf, Dockerfile sin root, `streams/*.json`, `aplicar-streams.sh`), `observabilidad/` (collector con busybox para healthcheck, `dashboards/`).
-- Servicios nuevos: agregar a `SV_PG_SERVICIOS` (compose), bloque de contraseñas en `.env.example` + `environment` de postgres, usuario en `nats-server.conf` y stream en `nats/streams/`.
+- Servicios nuevos: agregar a `SV_PG_SERVICIOS` (compose), bloque de contraseñas en `.env.example` + `environment` de postgres, usuario en `nats-server.conf`, stream en `nats/streams/` e `include` en `compose.servicios.yaml` (`task nuevo-servicio` lo verifica).
+- `compose.servicios.yaml`: `include:` de `../<svc>/compose.<svc>.yaml` (perfil `servicios`); solo con `up:all`/`servicio:up`.
+- `templates/go-service` (design §6): plantilla hexagonal con tokens `plantillasvc`/`PLANTILLASVC`/`PLANTILLASPEC`; trae el ejemplo `pings` (HTTP → outbox → NATS → consumidor, e2e). `templates/nuevo-servicio/main.go`: generador (solo stdlib, `go run`).
+- Trazas de Traefik → otel-collector (también en `sv-edge`). `observabilidad/dashboards/*.json` + `observabilidad/grafana/dashboards.yaml` (provisioning) y `observabilidad/alertas/*.yaml` (Grafana Alerting, reemplaza la carpeta de la imagen). Tras cambiarlos: recrear `lgtm`; Traefik estático: `docker restart sisventas-v2-traefik-1`.
 - `versions.env`: imágenes de terceros fijadas. Scripts `.ps1` compatibles con PowerShell 5.1 y pwsh (UTF-8 con BOM).
-- Pendiente: `templates/go-service` + `ping` (T7), `.github/workflows/` reutilizables (T8), perfil de producción (T10).
+- Pendiente: `.github/workflows/` reutilizables (T8; `go.yml@v1` lo usan los servicios), perfil de producción (T10).
 
 ## Reglas de oro
 
