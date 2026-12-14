@@ -170,6 +170,7 @@ func pendientes(nombre string) {
 		fmt.Println("Todo listo: `task up` (plataforma) y luego `task up` y `task e2e` en el repo nuevo.")
 	}
 	fmt.Println("Remoto: crear sisventas-v2-" + nombre + " en GitHub y `git remote add origin https://github.com/<org>/sisventas-v2-" + nombre + ".git`.")
+	fmt.Println("Tras el primer push: proteger master con PR obligatorio y los checks de CI (`go / lint, pruebas (-race, Testcontainers) y govulncheck`, `go / imagen (build, Trivy, GHCR)`, `secretos / gitleaks`); ver plataforma/CLAUDE.md.")
 }
 
 func fileExists(p string) bool { _, err := os.Stat(p); return err == nil }

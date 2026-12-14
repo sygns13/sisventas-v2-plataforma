@@ -29,7 +29,9 @@ Repo de orquestación de la v2 (ADR-018): compose local y de producción, Traefi
 - `templates/go-service` (design §6): plantilla hexagonal con tokens `plantillasvc`/`PLANTILLASVC`/`PLANTILLASPEC`; trae el ejemplo `pings` (HTTP → outbox → NATS → consumidor, e2e). `templates/nuevo-servicio/main.go`: generador (solo stdlib, `go run`).
 - Trazas de Traefik → otel-collector (también en `sv-edge`). `observabilidad/dashboards/*.json` + `observabilidad/grafana/dashboards.yaml` (provisioning) y `observabilidad/alertas/*.yaml` (Grafana Alerting, reemplaza la carpeta de la imagen). Tras cambiarlos: recrear `lgtm`; Traefik estático: `docker restart sisventas-v2-traefik-1`.
 - `versions.env`: imágenes de terceros fijadas. Scripts `.ps1` compatibles con PowerShell 5.1 y pwsh (UTF-8 con BOM).
-- Pendiente: `.github/workflows/` reutilizables (T8; `go.yml@v1` lo usan los servicios), perfil de producción (T10).
+- `.github/workflows/` (T8, design §7): reutilizables `go.yml` (lint, `-race` + Testcontainers, govulncheck, imagen + Trivy, GHCR en master), `secrets.yml` (gitleaks), `contratos.yml`; `ci.yml` es la CI propia (actionlint + gitleaks). Los repos los llaman con `@v1`: tras cambiar un flujo y mergear, mover la etiqueta (`git tag -f v1 && git push -f origin v1`). Para probar un cambio antes, el caller apunta a la rama (`@<rama>` y `plataforma-ref: <rama>`). Versiones de herramientas en `versions.env`. Validar local: `docker run --rm -v "${PWD}:/repo" -w /repo rhysd/actionlint:<SV_IMG_ACTIONLINT> .github/workflows/*.yml`.
+- `master` protegida en los repos v2 (`gh api -X PUT repos/sygns13/sisventas-v2-<x>/branches/master/protection`): PR obligatorio sin aprobaciones mínimas, checks de CI requeridos, sin *force-push* ni borrado, admins exentos. `identidad`, `caracterizacion` y `facturacion` aún sin CI: solo PR; al darles CI, sumar sus checks. Repos privados: P-PLT-16.
+- Pendiente: perfil de producción (T10).
 
 ## Reglas de oro
 

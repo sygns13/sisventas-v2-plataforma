@@ -1,0 +1,111 @@
+# Flujo reutilizable del repo contratos (01-plataforma design §5 y §7, T3/T8; H-PLT-07):
+# lint (buf, Redocly, JSON Schema), buf breaking y compatibilidad de esquemas contra la base,
+# y stubs Go/Rust/TS publicados como artefacto.
+# Uso:
+#   jobs:
+#     contratos:
+#       uses: sygns13/sisventas-v2-plataforma/.github/workflows/contratos.yml@v1
+name: contratos
+
+on:
+  workflow_call:
+    inputs:
+      plataforma-ref:
+        description: Ref de plataforma para versions.env (igual a la del `uses:`)
+        type: string
+        default: v1
+
+permissions:
+  contents: read
+
+jobs:
+  verificar:
+    name: lint y compatibilidad
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - name: Versión de buf (versions.env)
+        id: v
+        env:
+          REPO: ${{ github.repository_owner }}/sisventas-v2-plataforma
+          REF: ${{ inputs.plataforma-ref }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api -H "Accept: application/vnd.github.raw" "repos/${REPO}/contents/versions.env?ref=${REF}" \
+            | grep -E '^SV_BUF=' | sed 's/^SV_BUF=/buf=/' >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: herramientas/go.mod
+          cache-dependency-path: herramientas/go.sum
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+
+      - uses: bufbuild/buf-action@v1
+        with:
+          version: ${{ steps.v.outputs.buf }}
+          setup_only: true
+
+      - uses: arduino/setup-task@v2
+        with:
+          version: 3.x
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Pruebas del comparador de esquemas
+        run: task herramientas:test
+
+      - name: Lint (buf, Redocly, JSON Schema)
+        run: task lint
+
+      # En un PR, la rama base (normalmente master) se trae como rama local para
+      # `buf breaking --against '.git#branch=<base>'` y `git show <base>:…`.
+      - name: Traer la rama base
+        if: github.event_name == 'pull_request'
+        env:
+          BASE: ${{ github.base_ref }}
+        run: git fetch --no-tags origin "+refs/heads/${BASE}:refs/heads/${BASE}"
+
+      - name: buf breaking contra la base
+        if: github.event_name == 'pull_request'
+        env:
+          BASE: ${{ github.base_ref }}
+        run: task proto:breaking BASE="${BASE}"
+
+      # Corre aunque falle buf breaking, para reportar ambos.
+      - name: Compatibilidad de JSON Schema contra la base
+        if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+        env:
+          BASE: ${{ github.base_ref }}
+        run: task esquemas:compat BASE="${BASE}"
+
+    outputs:
+      buf: ${{ steps.v.outputs.buf }}
+
+  generar:
+    name: stubs Go, Rust y TS
+    runs-on: ubuntu-latest
+    needs: verificar
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: bufbuild/buf-action@v1
+        with:
+          version: ${{ needs.verificar.outputs.buf }}
+          setup_only: true
+
+      - name: buf generate (plugins remotos de BSR)
+        run: buf generate
+
+      - uses: actions/upload-artifact@v5
+        with:
+          name: stubs-${{ github.sha }}
+          path: gen/
+          if-no-files-found: error
+          retention-days: 30
