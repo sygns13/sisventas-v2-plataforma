@@ -24,7 +24,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           fetch-depth: 0
 
@@ -38,12 +38,12 @@ jobs:
           gh api -H "Accept: application/vnd.github.raw" "repos/${REPO}/contents/versions.env?ref=${REF}" \
             | grep -E '^SV_BUF=' | sed 's/^SV_BUF=/buf=/' >> "$GITHUB_OUTPUT"
 
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v6
         with:
           go-version-file: herramientas/go.mod
           cache-dependency-path: herramientas/go.sum
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         with:
           node-version: 22
 
@@ -93,7 +93,7 @@ jobs:
     needs: verificar
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - uses: bufbuild/buf-action@v1
         with:
@@ -103,7 +103,7 @@ jobs:
       - name: buf generate (plugins remotos de BSR)
         run: buf generate
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v5
         with:
           name: stubs-${{ github.sha }}
           path: gen/

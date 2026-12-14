@@ -47,20 +47,20 @@ jobs:
       run:
         working-directory: ${{ inputs.servicio }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           path: ${{ inputs.servicio }}
 
       - name: Checkout libs-go (R103)
         if: inputs.servicio != 'libs-go'
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           repository: ${{ github.repository_owner }}/sisventas-v2-libs-go
           ref: ${{ inputs.libs-go-ref }}
           path: libs-go
 
       - name: Checkout plataforma (versions.env)
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           repository: ${{ github.repository_owner }}/sisventas-v2-plataforma
           ref: ${{ inputs.plataforma-ref }}
@@ -74,15 +74,21 @@ jobs:
           # golang:1.26.12-alpine3.25 → 1.26.12
           echo "SV_GO=$(grep -E '^SV_IMG_GO=' ../plataforma/versions.env | sed -E 's/^SV_IMG_GO=golang:([0-9.]+).*/\1/')" >> "$GITHUB_ENV"
 
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v6
         with:
           go-version: ${{ env.SV_GO }}
           cache-dependency-path: ${{ inputs.servicio }}/go.sum
 
+      - name: Descargar módulos
+        run: go mod download
+
+      # Con el uid del runner: si corre como root deja el caché de módulos sin permisos de escritura.
       - name: golangci-lint
         run: >-
-          docker run --rm -v "$GITHUB_WORKSPACE:/w" -v "$(go env GOMODCACHE):/go/pkg/mod"
-          -e GOFLAGS -w "/w/${{ inputs.servicio }}" "$SV_IMG_GOLANGCI" golangci-lint run ./...
+          docker run --rm --user "$(id -u):$(id -g)"
+          -v "$GITHUB_WORKSPACE:/w" -v "$(go env GOMODCACHE):/go/pkg/mod"
+          -e GOFLAGS -e GOMODCACHE=/go/pkg/mod -e GOCACHE=/tmp/gocache -e GOLANGCI_LINT_CACHE=/tmp/lintcache
+          -w "/w/${{ inputs.servicio }}" "$SV_IMG_GOLANGCI" golangci-lint run ./...
 
       - name: go test -race (incluye integración con Testcontainers)
         run: go test -race -count=1 ./...
@@ -103,19 +109,19 @@ jobs:
       run:
         working-directory: ${{ inputs.servicio }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           path: ${{ inputs.servicio }}
 
       - name: Checkout libs-go (R103)
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           repository: ${{ github.repository_owner }}/sisventas-v2-libs-go
           ref: ${{ inputs.libs-go-ref }}
           path: libs-go
 
       - name: Checkout plataforma (versions.env)
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           repository: ${{ github.repository_owner }}/sisventas-v2-plataforma
           ref: ${{ inputs.plataforma-ref }}
