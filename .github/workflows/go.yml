@@ -1,0 +1,158 @@
+# Flujo reutilizable para repos Go (01-plataforma design §7, T8; H-PLT-07).
+# Uso (en el repo que llama):
+#   jobs:
+#     go:
+#       uses: sygns13/sisventas-v2-plataforma/.github/workflows/go.yml@v1
+#       permissions: { contents: read, packages: write }
+#       with: { servicio: ping }
+#
+# Estructura del workspace (igual que sisventas-v2/ en local; go.mod usa replace => ../libs-go, R103):
+#   <servicio>/   repo que llama
+#   libs-go/      checkout de sisventas-v2-libs-go
+#   plataforma/   checkout de este repo (versions.env)
+name: go
+
+on:
+  workflow_call:
+    inputs:
+      servicio:
+        description: Nombre del repo sin prefijo (ping, libs-go, …); es la carpeta del workspace
+        type: string
+        required: true
+      imagen:
+        description: Construir, escanear y (en master) publicar la imagen en GHCR
+        type: boolean
+        default: true
+      plataforma-ref:
+        description: Ref de plataforma para versions.env (igual a la del `uses:`)
+        type: string
+        default: v1
+      libs-go-ref:
+        description: Ref de libs-go
+        type: string
+        default: master
+
+permissions:
+  contents: read
+
+env:
+  GOFLAGS: -buildvcs=false
+
+jobs:
+  verificar:
+    name: lint, pruebas (-race, Testcontainers) y govulncheck
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: ${{ inputs.servicio }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: ${{ inputs.servicio }}
+
+      - name: Checkout libs-go (R103)
+        if: inputs.servicio != 'libs-go'
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ github.repository_owner }}/sisventas-v2-libs-go
+          ref: ${{ inputs.libs-go-ref }}
+          path: libs-go
+
+      - name: Checkout plataforma (versions.env)
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ github.repository_owner }}/sisventas-v2-plataforma
+          ref: ${{ inputs.plataforma-ref }}
+          path: plataforma
+          sparse-checkout: versions.env
+          sparse-checkout-cone-mode: false
+
+      - name: Versiones fijadas
+        run: |
+          grep -E '^[A-Z0-9_]+=' ../plataforma/versions.env >> "$GITHUB_ENV"
+          # golang:1.26.12-alpine3.25 → 1.26.12
+          echo "SV_GO=$(grep -E '^SV_IMG_GO=' ../plataforma/versions.env | sed -E 's/^SV_IMG_GO=golang:([0-9.]+).*/\1/')" >> "$GITHUB_ENV"
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: ${{ env.SV_GO }}
+          cache-dependency-path: ${{ inputs.servicio }}/go.sum
+
+      - name: golangci-lint
+        run: >-
+          docker run --rm -v "$GITHUB_WORKSPACE:/w" -v "$(go env GOMODCACHE):/go/pkg/mod"
+          -e GOFLAGS -w "/w/${{ inputs.servicio }}" "$SV_IMG_GOLANGCI" golangci-lint run ./...
+
+      - name: go test -race (incluye integración con Testcontainers)
+        run: go test -race -count=1 ./...
+
+      - name: govulncheck
+        run: go run "golang.org/x/vuln/cmd/govulncheck@${SV_GOVULNCHECK}" ./...
+
+  imagen:
+    name: imagen (build, Trivy, GHCR)
+    if: inputs.imagen
+    needs: verificar
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write
+    defaults:
+      run:
+        working-directory: ${{ inputs.servicio }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: ${{ inputs.servicio }}
+
+      - name: Checkout libs-go (R103)
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ github.repository_owner }}/sisventas-v2-libs-go
+          ref: ${{ inputs.libs-go-ref }}
+          path: libs-go
+
+      - name: Checkout plataforma (versions.env)
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ github.repository_owner }}/sisventas-v2-plataforma
+          ref: ${{ inputs.plataforma-ref }}
+          path: plataforma
+          sparse-checkout: versions.env
+          sparse-checkout-cone-mode: false
+
+      - name: Versiones fijadas y nombre de la imagen
+        run: |
+          grep -E '^[A-Z0-9_]+=' ../plataforma/versions.env >> "$GITHUB_ENV"
+          repo='${{ github.repository }}'
+          echo "IMAGEN=ghcr.io/${repo,,}:${{ github.sha }}" >> "$GITHUB_ENV"
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Build
+        run: >-
+          docker buildx build --load
+          --build-context libs-go=../libs-go
+          --build-arg SV_IMG_GO="$SV_IMG_GO" --build-arg SV_IMG_DISTROLESS="$SV_IMG_DISTROLESS"
+          --label org.opencontainers.image.source="${{ github.server_url }}/${{ github.repository }}"
+          --label org.opencontainers.image.revision="${{ github.sha }}"
+          -t "$IMAGEN" .
+
+      - name: Escaneo de la imagen (Trivy; HIGH/CRITICAL con parche)
+        run: >-
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock
+          "$SV_IMG_TRIVY" image --exit-code 1 --severity HIGH,CRITICAL --ignore-unfixed --no-progress "$IMAGEN"
+
+      - name: Login GHCR
+        if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Push (tag = SHA)
+        if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+        run: docker push "$IMAGEN"

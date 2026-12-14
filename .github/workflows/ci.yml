@@ -1,0 +1,32 @@
+# CI de plataforma: valida los flujos reutilizables y escanea secretos (01-plataforma T8).
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [master]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  actionlint:
+    name: actionlint
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: actionlint (flujos + plantilla)
+        run: |
+          img=$(grep -E '^SV_IMG_ACTIONLINT=' versions.env | cut -d= -f2-)
+          docker run --rm -v "$PWD:/repo" -w /repo "$img" -color \
+            .github/workflows/*.yml templates/go-service/.github/workflows/*.yml
+
+  secretos:
+    uses: ./.github/workflows/secrets.yml
+    with:
+      plataforma-ref: ${{ github.sha }}
