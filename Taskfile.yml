@@ -60,6 +60,7 @@ tasks:
     cmds:
       # Primero la identidad: los servicios validan el JWT (su /health/ready exige el JWKS del realm) y sus rutas
       # pasan por sv-forwardauth (authz)
+      - task: borde:verificar
       - task: up:identidad
       - "{{.COMPOSE_SVC}} {{.PERFILES}} --profile identidad --profile identidad-authz --profile servicios up -d --build --wait --wait-timeout 180"
 
@@ -138,7 +139,13 @@ tasks:
     requires:
       vars: [SVC]
     cmds:
+      - task: borde:verificar
       - "{{.COMPOSE_SVC}} {{.PERFILES}} --profile servicios up -d --build --wait --wait-timeout 120 --no-deps {{.SVC}}"
+
+  borde:verificar:
+    desc: "Toda ruta /api y /graphql (labels del compose y traefik/dinamico) pasa por sv-ratelimit y luego sv-forwardauth (02-identidad R143, R144)"
+    cmds:
+      - "{{.COMPOSE_SVC}} --profile '*' config --format json | {{.PS}} scripts/verificar-borde.ps1"
 
   nuevo-servicio:
     desc: "Genera un repo de servicio Go desde templates/go-service: task nuevo-servicio NOMBRE=x [SPEC=04-catalogo]"
