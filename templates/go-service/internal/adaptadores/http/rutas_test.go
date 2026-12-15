@@ -11,6 +11,8 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/sygns13/sisventas-v2-libs-go/auth"
+	authkit "github.com/sygns13/sisventas-v2-libs-go/auth/testkit"
 	"github.com/sygns13/sisventas-v2-libs-go/httpx"
 	"github.com/sygns13/sisventas-v2-libs-go/tenant"
 
@@ -46,88 +48,127 @@ func (f *casosFalsos) Obtener(ctx context.Context, id uuid.UUID) (dominio.Ping, 
 	return p, nil
 }
 
-func servidor(t *testing.T, cabecera bool) *httptest.Server {
+// servidor con el verificador real de libs-go/auth contra el IdP falso del
+// kit (los tokens se firman con sus claves).
+func servidor(t *testing.T) (*authkit.IdP, http.Handler) {
 	t.Helper()
+	idp := authkit.NuevoIdP(t)
+	v, err := auth.NewVerifier(t.Context(), idp.Config())
+	if err != nil {
+		t.Fatal(err)
+	}
 	c := &casosFalsos{pings: map[uuid.UUID]map[uuid.UUID]dominio.Ping{}}
-	srv := httptest.NewServer(httpx.Handler(httpx.Config{},
-		httpapi.Rutas(c, httpapi.Opciones{TenantCabecera: cabecera})))
-	t.Cleanup(srv.Close)
-	return srv
+	return idp, httpx.Handler(httpx.Config{}, httpapi.Rutas(c, httpapi.Opciones{Autenticacion: auth.HTTPMiddleware(v)}))
 }
 
-func pedir(t *testing.T, metodo, url, tenantID, cuerpo string) *http.Response {
+func pedir(t *testing.T, h http.Handler, metodo, url, token, cuerpo string, cab ...string) *httptest.ResponseRecorder {
 	t.Helper()
-	req, err := http.NewRequestWithContext(t.Context(), metodo, url, strings.NewReader(cuerpo))
-	if err != nil {
-		t.Fatal(err)
+	req := httptest.NewRequestWithContext(t.Context(), metodo, url, strings.NewReader(cuerpo))
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
 	}
-	if tenantID != "" {
-		req.Header.Set(httpapi.CabeceraTenant, tenantID)
+	for i := 0; i+1 < len(cab); i += 2 {
+		req.Header.Set(cab[i], cab[i+1])
 	}
-	res, err := http.DefaultClient.Do(req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = res.Body.Close() })
-	return res
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	return rec
 }
 
-func TestRutas(t *testing.T) {
-	srv := servidor(t, true)
-	base := srv.URL + httpapi.Prefijo + "/pings"
-	tA, tB := uuid.NewString(), uuid.NewString()
-
-	res := pedir(t, http.MethodPost, base, tA, `{"mensaje":"hola"}`)
-	if res.StatusCode != http.StatusCreated {
-		t.Fatalf("POST = %d, se esperaba 201", res.StatusCode)
+func registrar(t *testing.T, h http.Handler, token string) uuid.UUID {
+	t.Helper()
+	rec := pedir(t, h, http.MethodPost, httpapi.Prefijo+"/pings", token, `{"mensaje":"hola"}`)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("POST = %d %s", rec.Code, rec.Body)
 	}
 	var p struct {
 		PingID       uuid.UUID `json:"pingId"`
 		Mensaje      string    `json:"mensaje"`
 		RegistradoEn time.Time `json:"registradoEn"`
 	}
-	if err := json.NewDecoder(res.Body).Decode(&p); err != nil {
+	if err := json.NewDecoder(rec.Body).Decode(&p); err != nil {
 		t.Fatal(err)
 	}
 	if p.Mensaje != "hola" || p.PingID == uuid.Nil || p.RegistradoEn.IsZero() {
 		t.Fatalf("respuesta inesperada %+v", p)
 	}
-	if loc := res.Header.Get("Location"); loc != httpapi.Prefijo+"/pings/"+p.PingID.String() {
+	if loc := rec.Header().Get("Location"); loc != httpapi.Prefijo+"/pings/"+p.PingID.String() {
 		t.Errorf("Location = %q", loc)
 	}
+	return p.PingID
+}
+
+func TestRutas(t *testing.T) {
+	idp, h := servidor(t)
+	base := httpapi.Prefijo + "/pings"
+	tokA := idp.Firmar(idp.Usuario(authkit.TenantA, "vendedor"))
+	tokB := idp.Firmar(idp.Usuario(authkit.TenantB, "vendedor"))
+	id := registrar(t, h, tokA)
 
 	casos := []struct {
-		nombre, metodo, url, tenant, cuerpo string
-		estado                              int
+		nombre, metodo, url, token, cuerpo string
+		cab                                []string
+		estado                             int
 	}{
-		{"GET mismo tenant", http.MethodGet, base + "/" + p.PingID.String(), tA, "", http.StatusOK},
-		{"GET otro tenant", http.MethodGet, base + "/" + p.PingID.String(), tB, "", http.StatusNotFound},
-		{"GET id inválido", http.MethodGet, base + "/no-es-uuid", tA, "", http.StatusNotFound},
-		{"sin tenant", http.MethodGet, base + "/" + p.PingID.String(), "", "", http.StatusUnauthorized},
-		{"tenant inválido", http.MethodPost, base, "x", `{"mensaje":"hola"}`, http.StatusUnauthorized},
-		{"JSON inválido", http.MethodPost, base, tA, `{`, http.StatusBadRequest},
-		{"campo desconocido", http.MethodPost, base, tA, `{"mensaje":"a","otro":1}`, http.StatusBadRequest},
-		{"sin mensaje", http.MethodPost, base, tA, `{}`, http.StatusUnprocessableEntity},
-		{"mensaje vacío", http.MethodPost, base, tA, `{"mensaje":""}`, http.StatusUnprocessableEntity},
+		{"GET mismo tenant", http.MethodGet, base + "/" + id.String(), tokA, "", nil, http.StatusOK},
+		{"GET otro tenant", http.MethodGet, base + "/" + id.String(), tokB, "", nil, http.StatusNotFound},
+		// IDN-R2: el tenant sale del token, nunca de la cabecera del cliente.
+		{"X-Tenant-Id ajeno se ignora", http.MethodGet, base + "/" + id.String(), tokA, "", []string{"X-Tenant-Id", authkit.TenantB.String()}, http.StatusOK},
+		{"X-Tenant-Id sin token", http.MethodGet, base + "/" + id.String(), "", "", []string{"X-Tenant-Id", authkit.TenantA.String()}, http.StatusUnauthorized},
+		{"GET id inválido", http.MethodGet, base + "/no-es-uuid", tokA, "", nil, http.StatusNotFound},
+		{"sin token", http.MethodGet, base + "/" + id.String(), "", "", nil, http.StatusUnauthorized},
+		{"platform-admin", http.MethodGet, base + "/" + id.String(), idp.Firmar(idp.Plataforma()), "", nil, http.StatusForbidden},
+		{"cuenta de servicio", http.MethodPost, base, idp.Firmar(idp.Servicio("svc-facturacion")), `{"mensaje":"hola"}`, nil, http.StatusForbidden},
+		{"JSON inválido", http.MethodPost, base, tokA, `{`, nil, http.StatusBadRequest},
+		{"campo desconocido", http.MethodPost, base, tokA, `{"mensaje":"a","otro":1}`, nil, http.StatusBadRequest},
+		{"sin mensaje", http.MethodPost, base, tokA, `{}`, nil, http.StatusUnprocessableEntity},
+		{"mensaje vacío", http.MethodPost, base, tokA, `{"mensaje":""}`, nil, http.StatusUnprocessableEntity},
 	}
 	for _, c := range casos {
 		t.Run(c.nombre, func(t *testing.T) {
-			res := pedir(t, c.metodo, c.url, c.tenant, c.cuerpo)
-			if res.StatusCode != c.estado {
-				t.Fatalf("estado = %d, se esperaba %d", res.StatusCode, c.estado)
+			rec := pedir(t, h, c.metodo, c.url, c.token, c.cuerpo, c.cab...)
+			if rec.Code != c.estado {
+				t.Fatalf("estado = %d, se esperaba %d: %s", rec.Code, c.estado, rec.Body)
 			}
-			if c.estado >= 400 && res.Header.Get("Content-Type") != "application/problem+json" {
-				t.Errorf("Content-Type = %q, se esperaba application/problem+json", res.Header.Get("Content-Type"))
+			if c.estado >= 400 && rec.Header().Get("Content-Type") != "application/problem+json" {
+				t.Errorf("Content-Type = %q, se esperaba application/problem+json", rec.Header().Get("Content-Type"))
 			}
 		})
 	}
 }
 
-// Sin TenantCabecera (producción), la cabecera se ignora: 401.
-func TestRutas_SinCabeceraDeTenant(t *testing.T) {
-	srv := servidor(t, false)
-	res := pedir(t, http.MethodPost, srv.URL+httpapi.Prefijo+"/pings", uuid.NewString(), `{"mensaje":"hola"}`)
-	if res.StatusCode != http.StatusUnauthorized {
-		t.Fatalf("estado = %d, se esperaba 401", res.StatusCode)
+// Batería de seguridad de libs-go/auth (ADR-019 "Consecuencias") contra el
+// GET y el POST: platform-admin → 403 (API de empresa) y tenant cruzado sin
+// acceso a los datos ajenos (ADR-005).
+func TestRutas_SuiteSeguridad(t *testing.T) {
+	idp, h := servidor(t)
+	valido := idp.Usuario(authkit.TenantA, "vendedor")
+	id := registrar(t, h, idp.Firmar(valido))
+	cruzado := func(t *testing.T, token string) {
+		if rec := pedir(t, h, http.MethodGet, httpapi.Prefijo+"/pings/"+id.String(), token, ""); rec.Code != http.StatusNotFound {
+			t.Fatalf("GET del ping de A con un token de B = %d, se esperaba 404", rec.Code)
+		}
 	}
+	t.Run("GET", func(t *testing.T) {
+		authkit.Suite{
+			IdP: idp, Valido: valido, TenantCruzado: cruzado,
+			Llamar: authkit.LlamadaHTTP(h, http.MethodGet, httpapi.Prefijo+"/pings/"+id.String()),
+		}.Ejecutar(t)
+	})
+	t.Run("POST", func(t *testing.T) {
+		// Sin cuerpo: un token aceptado llega al handler (400), uno rechazado no.
+		authkit.Suite{
+			IdP: idp, Valido: valido,
+			Llamar: authkit.LlamadaHTTP(h, http.MethodPost, httpapi.Prefijo+"/pings"),
+		}.Ejecutar(t)
+	})
+}
+
+func TestRutas_SinAutenticacion(t *testing.T) {
+	defer func() {
+		if recover() == nil {
+			t.Fatal("Rutas sin Autenticacion debía fallar al armar el router")
+		}
+	}()
+	httpapi.Rutas(&casosFalsos{}, httpapi.Opciones{})
 }

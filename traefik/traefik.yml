@@ -17,6 +17,9 @@ entryPoints:
     address: ":8443"
     http:
       tls: {}
+      # Borra las cabeceras que son alias de otra (X_Tenant_Id, X.Tenant.Id ≈ X-Tenant-Id):
+      # algunos backends las leen como la original y saltarían el reemplazo de ForwardAuth (R141).
+      aliasHeadersStrategy: delete
       middlewares:
         - sv-secure-headers@file
         - sv-compress@file

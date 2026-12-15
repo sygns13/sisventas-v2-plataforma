@@ -1,6 +1,6 @@
 // Integración con PostgreSQL y NATS en Testcontainers (libs-go/testkit):
-// HTTP → BD (RLS) → outbox → relay → JetStream → consumidor → contador.
-// Se omite con -short.
+// HTTP (JWT del IdP falso de libs-go/auth/testkit) → BD (RLS) → outbox →
+// relay → JetStream → consumidor → contador. Se omite con -short.
 package integracion_test
 
 import (
@@ -19,6 +19,8 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/sygns13/sisventas-v2-libs-go/auth"
+	authkit "github.com/sygns13/sisventas-v2-libs-go/auth/testkit"
 	"github.com/sygns13/sisventas-v2-libs-go/datos"
 	"github.com/sygns13/sisventas-v2-libs-go/eventos"
 	"github.com/sygns13/sisventas-v2-libs-go/httpx"
@@ -51,24 +53,31 @@ func TestPings_DeHTTPAlConsumidor(t *testing.T) {
 	go func() { _ = eventos.RunRelay(ctx, poolRelay, jsRelay, eventos.RelayOpts{}); hecho <- struct{}{} }()
 	go func() { _ = natsapi.ConsumirContador(ctx, jsCons, poolApp); hecho <- struct{}{} }()
 
+	idp := authkit.NuevoIdP(t)
+	v, err := auth.NewVerifier(t.Context(), idp.Config())
+	if err != nil {
+		t.Fatal(err)
+	}
 	srv := httptest.NewServer(httpx.Handler(httpx.Config{}, httpapi.Rutas(
 		aplicacion.NuevoServicio(pg.NuevoPings(poolApp)),
-		httpapi.Opciones{Idempotencia: idem.Middleware(poolApp, idem.Opciones{}), TenantCabecera: true})))
+		httpapi.Opciones{Autenticacion: auth.HTTPMiddleware(v), Idempotencia: idem.Middleware(poolApp, idem.Opciones{})})))
 	t.Cleanup(srv.Close)
 	base := srv.URL + httpapi.Prefijo + "/pings"
 	tA, tB := testkit.TenantA, testkit.TenantB
+	tokA := idp.Firmar(idp.Usuario(tA, "vendedor"))
+	tokB := idp.Firmar(idp.Usuario(tB, "vendedor"))
 
 	// Registrar y repetir con la misma Idempotency-Key: misma respuesta, un solo ping.
 	clave := uuid.NewString()
-	r1, c1 := pedir(t, http.MethodPost, base, tA, clave, `{"mensaje":"hola"}`)
+	r1, c1 := pedir(t, http.MethodPost, base, tokA, clave, `{"mensaje":"hola"}`)
 	if r1.StatusCode != http.StatusCreated {
 		t.Fatalf("POST = %d %s", r1.StatusCode, c1)
 	}
-	r2, c2 := pedir(t, http.MethodPost, base, tA, clave, `{"mensaje":"hola"}`)
+	r2, c2 := pedir(t, http.MethodPost, base, tokA, clave, `{"mensaje":"hola"}`)
 	if r2.StatusCode != http.StatusCreated || r2.Header.Get("Idempotent-Replayed") != "true" || c2 != c1 {
 		t.Fatalf("reintento: %d replayed=%q cuerpo distinto=%v", r2.StatusCode, r2.Header.Get("Idempotent-Replayed"), c2 != c1)
 	}
-	if r, _ := pedir(t, http.MethodPost, base, tA, "", `{"mensaje":"hola"}`); r.StatusCode != http.StatusBadRequest {
+	if r, _ := pedir(t, http.MethodPost, base, tokA, "", `{"mensaje":"hola"}`); r.StatusCode != http.StatusBadRequest {
 		t.Errorf("POST sin Idempotency-Key = %d, se esperaba 400", r.StatusCode)
 	}
 	var p struct {
@@ -79,10 +88,10 @@ func TestPings_DeHTTPAlConsumidor(t *testing.T) {
 	}
 
 	// Lectura bajo RLS.
-	if r, _ := pedir(t, http.MethodGet, base+"/"+p.PingID.String(), tA, "", ""); r.StatusCode != http.StatusOK {
+	if r, _ := pedir(t, http.MethodGet, base+"/"+p.PingID.String(), tokA, "", ""); r.StatusCode != http.StatusOK {
 		t.Errorf("GET tenant A = %d, se esperaba 200", r.StatusCode)
 	}
-	if r, _ := pedir(t, http.MethodGet, base+"/"+p.PingID.String(), tB, "", ""); r.StatusCode != http.StatusNotFound {
+	if r, _ := pedir(t, http.MethodGet, base+"/"+p.PingID.String(), tokB, "", ""); r.StatusCode != http.StatusNotFound {
 		t.Errorf("GET tenant B = %d, se esperaba 404 (RLS)", r.StatusCode)
 	}
 
@@ -109,13 +118,13 @@ func TestPings_DeHTTPAlConsumidor(t *testing.T) {
 	}
 }
 
-func pedir(t *testing.T, metodo, url string, tid uuid.UUID, clave, cuerpo string) (*http.Response, string) {
+func pedir(t *testing.T, metodo, url, token, clave, cuerpo string) (*http.Response, string) {
 	t.Helper()
 	req, err := http.NewRequestWithContext(t.Context(), metodo, url, strings.NewReader(cuerpo))
 	if err != nil {
 		t.Fatal(err)
 	}
-	req.Header.Set(httpapi.CabeceraTenant, tid.String())
+	req.Header.Set("Authorization", "Bearer "+token)
 	if clave != "" {
 		req.Header.Set(idem.Cabecera, clave)
 	}

@@ -33,21 +33,23 @@ type Casos interface {
 
 // Opciones de las rutas.
 type Opciones struct {
+	// Autenticacion: auth.HTTPMiddleware(verificador) (obligatorio). Valida
+	// el JWT aunque la petición no venga por Traefik (ADR-019) y deja el
+	// tenant del token en el contexto.
+	Autenticacion func(http.Handler) http.Handler
 	// Idempotencia: middleware Idempotency-Key (idem.Middleware) para los comandos.
 	Idempotencia func(http.Handler) http.Handler
-	// TenantCabecera: acepta CabeceraTenant (solo local/ci; ver tenant.go).
-	TenantCabecera bool
 }
 
 // Rutas registra las rutas del servicio en r (httpx.NewServer).
 func Rutas(c Casos, opt Opciones) func(r chi.Router) {
+	if opt.Autenticacion == nil {
+		panic("httpapi: falta Opciones.Autenticacion (auth.HTTPMiddleware)")
+	}
 	h := handlers{c: c}
 	return func(r chi.Router) {
 		r.Route(Prefijo, func(r chi.Router) {
-			if opt.TenantCabecera {
-				r.Use(TenantDeCabecera)
-			}
-			r.Use(RequiereTenant)
+			r.Use(opt.Autenticacion, RequiereEmpresa)
 			r.Group(func(r chi.Router) {
 				if opt.Idempotencia != nil {
 					r.Use(opt.Idempotencia)
