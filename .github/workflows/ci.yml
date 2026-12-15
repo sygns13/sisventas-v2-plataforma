@@ -26,6 +26,17 @@ jobs:
           docker run --rm -v "$PWD:/repo" -w /repo "$img" -color \
             .github/workflows/*.yml templates/go-service/.github/workflows/*.yml
 
+  borde:
+    name: borde (rutas /api y /graphql con sv-ratelimit + sv-forwardauth)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+      # Solo traefik/dinamico: las labels del compose necesitan los repos hermanos (task borde:verificar en local, R144)
+      - name: verificar-borde.ps1 -SoloDinamico
+        shell: pwsh
+        run: ./scripts/verificar-borde.ps1 -SoloDinamico
+
   secretos:
     uses: ./.github/workflows/secrets.yml
     with:

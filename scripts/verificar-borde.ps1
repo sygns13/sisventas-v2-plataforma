@@ -7,19 +7,22 @@
   /graphql/ws no entra (sin ForwardAuth a propósito, design §3).
   Fuentes:
   - labels de los servicios del compose: JSON de `docker compose ... --profile '*' config --format json`, por la
-    entrada estándar o con -Json (lo arma `task borde:verificar`);
+    entrada estándar o con -Json (lo arma `task borde:verificar`); se omite con -SoloDinamico (CI de plataforma,
+    sin los repos hermanos que incluye el compose);
   - routers del file provider (traefik/dinamico/*.yml; formato fijo: `routers:` > nombre > rule/middlewares).
   Sale con 1 si una ruta incumple. Compatible con Windows PowerShell 5.1 y pwsh 7.
 #>
 [CmdletBinding()]
 param(
     [string]$Json,
-    [string]$Dinamico
+    [string]$Dinamico,
+    [switch]$SoloDinamico
 )
 $ErrorActionPreference = 'Stop'
 # PS 5.1: $PSScriptRoot no existe aún en los valores por defecto de param()
 if (-not $Dinamico) {
-    $Dinamico = Join-Path (Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)) 'traefik\dinamico'
+    $raiz = Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path)
+    $Dinamico = Join-Path (Join-Path $raiz 'traefik') 'dinamico'
 }
 
 $reglaApi = '(PathPrefix|Path)\(`/api(/|`)|Path\(`/graphql`\)'
@@ -27,10 +30,13 @@ $reglaApi = '(PathPrefix|Path)\(`/api(/|`)|Path\(`/graphql`\)'
 # @{ origen; router; regla; middlewares (en orden, sin @file) }
 $routers = New-Object System.Collections.Generic.List[object]
 
-if (-not $Json) { $Json = [Console]::In.ReadToEnd() }
-if (-not $Json.Trim()) { throw 'Sin JSON de compose (docker compose ... config --format json)' }
-$cfg = $Json | ConvertFrom-Json
-foreach ($svc in $cfg.services.PSObject.Properties) {
+if ($SoloDinamico) { $servicios = @() }
+else {
+    if (-not $Json) { $Json = [Console]::In.ReadToEnd() }
+    if (-not $Json.Trim()) { throw 'Sin JSON de compose (docker compose ... config --format json)' }
+    $servicios = @(($Json | ConvertFrom-Json).services.PSObject.Properties)
+}
+foreach ($svc in $servicios) {
     $labels = $svc.Value.labels
     if (-not $labels) { continue }
     $mapa = @{}
