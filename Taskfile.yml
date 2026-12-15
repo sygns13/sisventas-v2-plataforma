@@ -94,7 +94,7 @@ tasks:
         kc-pruebas run --quiet --summary-mode=disabled /pruebas/{{.CLI_ARGS}}
 
   identidad:test:
-    desc: "Pruebas del IdP: humo (discovery, JWKS, realm), recuperación de contraseña, fuerza bruta, rate limit e idempotencia"
+    desc: "Pruebas del IdP: semilla sintética, humo, claims, MFA, selección de empresa, FGAP, recuperación, fuerza bruta, idempotencia, rate limit"
     cmds:
       - "{{.PS}} ../identidad/scripts/pruebas.ps1"
 
