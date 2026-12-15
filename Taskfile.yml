@@ -10,7 +10,12 @@ vars:
     {{if ne (default "1" .SV_PUBLICAR_PUERTOS) "0"}}-f compose.puertos.yaml{{end}}
   PERFILES: --profile infra --profile observabilidad
   # Con los fragmentos de los servicios (compose.servicios.yaml incluye ../<svc>/compose.<svc>.yaml)
-  COMPOSE_SVC: "{{.COMPOSE}} -f compose.servicios.yaml"
+  # Perfil identidad (02-identidad T3): compose.identidad.yaml incluye ../identidad/compose.identidad.yaml
+  COMPOSE_IDN: "{{.COMPOSE}} -f compose.identidad.yaml"
+  # Para down/ps/logs/up:all: el fragmento de identidad solo si el repo hermano existe
+  IDN_F:
+    sh: '[ -f ../identidad/compose.identidad.yaml ] && echo "-f compose.identidad.yaml" || true'
+  COMPOSE_SVC: "{{.COMPOSE}} {{.IDN_F}} -f compose.servicios.yaml"
   CERT_DIR: certs
   DOMINIO: '{{default "sisventas.localhost" .SV_DOMINIO}}'
 
@@ -56,6 +61,53 @@ tasks:
       - "{{.COMPOSE_SVC}} {{.PERFILES}} --profile identidad --profile servicios up -d --build --wait --wait-timeout 180"
       - task: nats:streams
 
+  up:identidad:
+    desc: Levanta infra + observabilidad + identidad (Keycloak, Mailpit) y aplica el realm como código (02-identidad T3)
+    deps: [env, certs]
+    preconditions:
+      - sh: '[ -f ../identidad/compose.identidad.yaml ]'
+        msg: "Falta el repo hermano ../identidad"
+    cmds:
+      - "{{.COMPOSE_IDN}} {{.PERFILES}} --profile identidad up -d --build --wait --wait-timeout 240"
+      - task: nats:streams
+      - task: identidad:import
+      - "{{.COMPOSE_IDN}} {{.PERFILES}} --profile identidad ps"
+
+  identidad:import:
+    desc: "Aplica ../identidad/realm completo (keycloak-config-cli) y el paso REST de permisos FGAP v2. Idempotente"
+    cmds:
+      - "{{.COMPOSE_IDN}} --profile identidad --profile identidad-import run --rm --no-deps kc-config"
+      - "{{.COMPOSE_IDN}} --profile identidad --profile identidad-import run --rm --no-deps kc-fgap"
+
+  identidad:k6:
+    desc: "Corre una prueba k6 de ../identidad/pruebas contra el IdP levantado: task identidad:k6 -- humo.js"
+    requires:
+      vars: [CLI_ARGS]
+    vars:
+      # CA local de mkcert: k6 verifica el TLS de https://auth.<dominio> (SSL_CERT_FILE en el contenedor)
+      CAROOT:
+        sh: mkcert -CAROOT
+    cmds:
+      - >-
+        {{.COMPOSE_IDN}} --profile identidad-pruebas run --rm --no-deps
+        -v "{{.CAROOT}}/rootCA.pem:/ca/rootCA.pem:ro"
+        kc-pruebas run --quiet --summary-mode=disabled /pruebas/{{.CLI_ARGS}}
+
+  identidad:test:
+    desc: "Pruebas del IdP: humo (discovery, JWKS, realm), recuperación de contraseña, fuerza bruta, rate limit e idempotencia"
+    cmds:
+      - "{{.PS}} ../identidad/scripts/pruebas.ps1"
+
+  identidad:reset:
+    desc: "Borra el estado del IdP (database identidad y sus roles, recreados como en el init) para probar desde cero. No toca otras databases"
+    cmds:
+      - "{{.COMPOSE_IDN}} --profile identidad rm -sf keycloak"
+      - >-
+        {{.COMPOSE}} exec -T postgres psql -v ON_ERROR_STOP=1 -U postgres -d postgres
+        -c "DROP DATABASE IF EXISTS identidad WITH (FORCE)"
+        -c "DROP ROLE IF EXISTS identidad_owner, identidad_app, identidad_relay"
+      - "{{.COMPOSE}} exec -T -e SV_PG_SERVICIOS=identidad postgres bash /docker-entrypoint-initdb.d/10-databases.sh"
+
   servicio:up:
     desc: "Construye y levanta un servicio (perfil servicios) sobre el stack ya levantado: task servicio:up SVC=ping"
     requires:
@@ -73,23 +125,23 @@ tasks:
   down:
     desc: "Detiene la v2. Volúmenes: `task down -- -v` o `task down:volumes` (`-v` solo es el verbose de task)"
     cmds:
-      - "{{.COMPOSE}} --profile '*' down --remove-orphans {{.CLI_ARGS}}"
+      - "{{.COMPOSE}} {{.IDN_F}} --profile '*' down --remove-orphans {{.CLI_ARGS}}"
 
   down:volumes:
     desc: Detiene la v2 y borra sus volúmenes (sv-pgdata, sv-natsdata, sv-lgtmdata). No toca otros proyectos
     cmds:
-      - "{{.COMPOSE}} --profile '*' down --remove-orphans -v"
+      - "{{.COMPOSE}} {{.IDN_F}} --profile '*' down --remove-orphans -v"
 
   logs:
     desc: "Logs (task logs -- <servicio>)"
     interactive: true
     cmds:
-      - "{{.COMPOSE}} --profile '*' logs -f --tail 200 {{.CLI_ARGS}}"
+      - "{{.COMPOSE}} {{.IDN_F}} --profile '*' logs -f --tail 200 {{.CLI_ARGS}}"
 
   ps:
     desc: Estado de los contenedores de la v2
     cmds:
-      - "{{.COMPOSE}} --profile '*' ps"
+      - "{{.COMPOSE}} {{.IDN_F}} --profile '*' ps"
 
   db:psql:
     desc: "Consola SQL de un servicio: task db:psql SVC=ventas [ROL=app|owner|relay] [-- -c 'select 1']"

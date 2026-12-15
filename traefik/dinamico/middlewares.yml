@@ -6,7 +6,8 @@ http:
         stsSeconds: 31536000
         stsIncludeSubdomains: true
         contentTypeNosniff: true
-        frameDeny: true
+        # SAMEORIGIN (no DENY): Keycloak usa iframes del mismo origen (3p-cookies, login-status-iframe). P-IDN-06
+        customFrameOptionsValue: SAMEORIGIN
         referrerPolicy: strict-origin-when-cross-origin
         browserXssFilter: false
         customResponseHeaders:
@@ -18,4 +19,10 @@ http:
       rateLimit:
         average: 100
         burst: 200
+        period: 1s
+    # Login del IdP (02-identidad design §3): endpoint de tokens y formularios de login. Por IP de origen.
+    sv-ratelimit-login:
+      rateLimit:
+        average: 5
+        burst: 10
         period: 1s
