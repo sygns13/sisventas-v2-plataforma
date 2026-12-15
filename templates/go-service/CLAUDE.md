@@ -16,18 +16,17 @@ Requisitos: Go 1.26, Docker, `task`; repos hermanos `../libs-go` (go.mod: `repla
 - `task lint` — golangci-lint en contenedor (`.golangci.yml`); `gofmt -l .`
 - `task sqlc` — regenera `internal/adaptadores/pg/sqlc` desde `queries/*.sql` y `migrations/` (versionar el resultado).
 - `task up` — construye la imagen y levanta el servicio (perfil `servicios`). Antes, en `../plataforma`: `task up`. Logs: `task logs`.
-- `task e2e` — punta a punta por `https://app.sisventas.localhost/api/plantillasvc`: outbox → NATS → consumidor, traza en Tempo (Grafana) y p95 del outbox.
+- `task e2e` — punta a punta por `https://app.sisventas.localhost/api/plantillasvc` con tokens reales del IdP (401 sin token en el borde, RLS entre empresas A y B): outbox → NATS → consumidor, traza en Tempo (Grafana) y p95 del outbox. Requiere en `../identidad` `task up` y `task k6 -- semilla.js` (usuarios sintéticos).
 - `gitleaks detect` — escaneo de secretos.
 
 ## Arquitectura (hexagonal, 01-plataforma design §6)
 
-- `cmd/plantillasvc/main.go`: wiring. Config `SV_*` (`config.Load`), `obs.Setup`, `datos.Migrate` (rol `_owner`; primero las de plataforma de libs-go), pools `_app` (RLS) y `_relay` (outbox), **dos** conexiones NATS (relay y consumidores, R86), `httpx` + `idem`, `eventos.RunRelay`, consumidores. `plantillasvc salud` = healthcheck (distroless, sin shell).
+- `cmd/plantillasvc/main.go`: wiring. Config `SV_*` (`config.Load`) y `SV_IDP_*` (`auth.Config`), `obs.Setup`, verificador JWT (`auth.NewVerifier`; `auth.Check` en `/health/ready`), `datos.Migrate` (rol `_owner`; primero las de plataforma de libs-go), pools `_app` (RLS) y `_relay` (outbox), **dos** conexiones NATS (relay y consumidores, R86), `httpx` + `idem`, `eventos.RunRelay`, consumidores. `plantillasvc salud` = healthcheck (distroless, sin shell).
 - `internal/dominio`: entidades y reglas puras (sin E/S). `internal/aplicacion`: casos de uso y puertos.
-- `internal/adaptadores/http` (paquete `httpapi`): rutas chi, errores RFC 9457 (`problem`). `pg`: puertos con `datos.InTenantTx` + sqlc + `eventos.Enqueue` en la misma tx. `nats`: consumidores (`eventos.Consume`, inbox + efecto en una tx; DLQ `sv.dlq.<durable>`). `grpc`, `graphql`: vacíos hasta que la spec los pida.
+- `internal/adaptadores/http` (paquete `httpapi`): rutas chi, errores RFC 9457 (`problem`). Auth (02-identidad T6, ADR-019): `Opciones.Autenticacion` = `auth.HTTPMiddleware` (obligatorio; valida el JWT aunque la petición no venga por Traefik) + `RequiereEmpresa` (platform-admin y cuentas de servicio sin tenant → 403); el tenant sale del token (`tenant.From`), nunca de `X-Tenant-Id`. Permisos por endpoint: `auth.Require("recurso:accion")` con la política YAML del servicio en `auth.Config.Politica` (el ejemplo `pings` no exige permisos). Pruebas: `libs-go/auth/testkit` (IdP falso + `Suite`). `pg`: puertos con `datos.InTenantTx` + sqlc + `eventos.Enqueue` en la misma tx. `nats`: consumidores (`eventos.Consume`, inbox + efecto en una tx; DLQ `sv.dlq.<durable>`). `grpc`, `graphql`: vacíos hasta que la spec los pida.
 - `migrations/*.sql` (goose, embebidas): tabla de negocio con `tenant_id uuid NOT NULL`, clave con `tenant_id` y `SELECT plataforma.habilitar_rls('tabla');`.
-- `compose.plantillasvc.yaml`: fragmento incluido por `plataforma/compose.servicios.yaml` (labels de Traefik, redes `sv-edge`/`sv-internal`, DSN y NATS desde `plataforma/.env`).
+- `compose.plantillasvc.yaml`: fragmento incluido por `plataforma/compose.servicios.yaml` (labels de Traefik con `sv-forwardauth@file`, redes `sv-edge`/`sv-internal`, DSN y NATS desde `plataforma/.env`, `SV_IDP_ISSUER` público y `SV_IDP_JWKS_URL` interno).
 - `Dockerfile`: multi-stage → distroless `nonroot`; libs-go entra como contexto adicional (`--build-context libs-go=../libs-go`).
-- **Tenant TEMPORAL:** sin auth hasta `02-identidad` T6, el tenant sale de `X-Tenant-Id` solo con `SV_TENANT_CABECERA=true` y `SV_ENV=local|ci` (main lo impide en otro entorno). Al llegar auth se elimina `TenantDeCabecera`.
 
 ## Reglas de oro
 

@@ -1,12 +1,16 @@
 //go:build e2e
 
-// Prueba de punta a punta contra el stack local (task e2e): Traefik (HTTPS) →
-// servicio → outbox → relay → NATS → consumidor, la traza completa en Tempo y
-// la latencia p95 del outbox medida dentro de la red Docker (R86).
+// Prueba de punta a punta contra el stack local (task e2e): Traefik (HTTPS,
+// ForwardAuth con authz) → servicio (JWT validado otra vez) → outbox → relay
+// → NATS → consumidor, la traza completa en Tempo y la latencia p95 del
+// outbox medida dentro de la red Docker (R86).
 //
-// Requiere `task up` en plataforma y el servicio levantado (task up); lee del
-// entorno (el Taskfile carga ../plataforma/.env): SV_DOMINIO, SV_HTTPS_PORT,
-// SV_PG_PORT, SV_PG_PLANTILLASVC_APP_PASSWORD y SV_PG_PLANTILLASVC_RELAY_PASSWORD.
+// Requiere la identidad levantada con la semilla de T4 (en ../identidad:
+// `task up` y `task k6 -- semilla.js`) y el servicio levantado (task up). Los
+// tokens son reales (login PKCE con libs-go/auth/testkit/kc). Lee del entorno
+// (el Taskfile carga ../plataforma/.env): SV_DOMINIO, SV_HTTPS_PORT,
+// SV_PG_PORT, SV_PG_PLANTILLASVC_APP_PASSWORD, SV_PG_PLANTILLASVC_RELAY_PASSWORD,
+// SV_IDP_ADMIN_USER y SV_IDP_ADMIN_PASSWORD.
 package e2e_test
 
 import (
@@ -29,6 +33,8 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+
+	"github.com/sygns13/sisventas-v2-libs-go/auth/testkit/kc"
 )
 
 const (
@@ -145,12 +151,37 @@ func TestE2E(t *testing.T) {
 	dominio := env(t, "SV_DOMINIO", "sisventas.localhost")
 	base := "https://app." + dominio + "/api/" + svc + "/pings"
 	c := cliente(t)
-	tenantID := uuid.NewString() // tenant nuevo por corrida: el contador empieza en 0
 	traceID := azarHex(16)
+
+	// 0. Sin token: 401 en el borde (authz), sin llegar al servicio.
+	if r := pedir(t, c, http.MethodPost, base, map[string]string{"Content-Type": "application/json"}, `{"mensaje":"e2e"}`); r.estado != http.StatusUnauthorized ||
+		r.cab.Get("Content-Type") != "application/problem+json" || !strings.HasPrefix(r.cab.Get("WWW-Authenticate"), "Bearer") {
+		t.Fatalf("POST sin token = %d %q, se esperaba 401 RFC 9457", r.estado, r.cab.Get("WWW-Authenticate"))
+	}
+
+	// Tokens reales: vendedor de la empresa A y admin de la B (semilla de T4).
+	idp := kc.Nuevo(t, "https://auth."+dominio+"/realms/sisventas", c)
+	tokA, tokB := idp.Token(t, kc.VendA), idp.Token(t, kc.AdminB)
+	tenantID := kc.TenantA.String()
+	bearerA := "Bearer " + tokA
+
+	app := conectar(t, "app")
+	if _, err := app.Exec(t.Context(), "SELECT set_config('app.tenant_id', $1, false)", tenantID); err != nil {
+		t.Fatal(err)
+	}
+	total := func() int64 {
+		var n int64
+		err := app.QueryRow(t.Context(), "SELECT total FROM contadores WHERE tenant_id = $1", tenantID).Scan(&n)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			t.Fatal(err)
+		}
+		return n
+	}
+	inicial := total() // la empresa A es fija: se mide la diferencia
 
 	// 1. POST por Traefik con traceparent propio (Traefik continúa la traza).
 	cab := map[string]string{
-		"X-Tenant-Id":     tenantID,
+		"Authorization":   bearerA,
 		"Idempotency-Key": uuid.NewString(),
 		"Content-Type":    "application/json",
 		"traceparent":     "00-" + traceID + "-" + azarHex(8) + "-01",
@@ -172,40 +203,35 @@ func TestE2E(t *testing.T) {
 		t.Fatalf("reintento: %d replayed=%q", r2.estado, r2.cab.Get("Idempotent-Replayed"))
 	}
 
-	// 3. GET bajo RLS: mismo tenant 200, otro 404.
-	if r := pedir(t, c, http.MethodGet, base+"/"+p.PingID.String(), map[string]string{"X-Tenant-Id": tenantID}, ""); r.estado != http.StatusOK {
+	// 3. GET bajo RLS: token de la empresa A 200; de la B 404. Un X-Tenant-Id
+	// del cliente no cambia la empresa (IDN-R2).
+	if r := pedir(t, c, http.MethodGet, base+"/"+p.PingID.String(), map[string]string{"Authorization": bearerA}, ""); r.estado != http.StatusOK {
 		t.Fatalf("GET = %d %s", r.estado, r.cuerpo)
 	}
-	if r := pedir(t, c, http.MethodGet, base+"/"+p.PingID.String(), map[string]string{"X-Tenant-Id": uuid.NewString()}, ""); r.estado != http.StatusNotFound {
-		t.Fatalf("GET otro tenant = %d, se esperaba 404", r.estado)
+	if r := pedir(t, c, http.MethodGet, base+"/"+p.PingID.String(), map[string]string{"Authorization": "Bearer " + tokB}, ""); r.estado != http.StatusNotFound {
+		t.Fatalf("GET con token de otra empresa = %d, se esperaba 404", r.estado)
+	}
+	if r := pedir(t, c, http.MethodGet, base+"/"+p.PingID.String(), map[string]string{
+		"Authorization": "Bearer " + tokB, "X-Tenant-Id": tenantID,
+	}, ""); r.estado != http.StatusNotFound {
+		t.Fatalf("GET con token de B y X-Tenant-Id de A = %d, se esperaba 404", r.estado)
 	}
 
 	// 4. El consumidor incrementó el contador del tenant una sola vez.
-	app := conectar(t, "app")
-	if _, err := app.Exec(t.Context(), "SELECT set_config('app.tenant_id', $1, false)", tenantID); err != nil {
-		t.Fatal(err)
-	}
-	total := func() int64 {
-		var n int64
-		err := app.QueryRow(t.Context(), "SELECT total FROM contadores WHERE tenant_id = $1", tenantID).Scan(&n)
-		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-			t.Fatal(err)
-		}
-		return n
-	}
 	esperar(t, 15*time.Second, func() (bool, string) {
-		n := total()
-		return n == 1, fmt.Sprintf("contador = %d", n)
+		n := total() - inicial
+		return n == 1, fmt.Sprintf("contador = +%d", n)
 	})
 
 	// 5. Traza completa en Tempo (vía Grafana).
 	t.Run("traza en Tempo", func(t *testing.T) { verificarTraza(t, c, dominio, traceID) })
 
 	// 6. Latencia p95 del outbox (INSERT → PubAck) dentro de la red Docker.
-	t.Run("latencia del outbox", func(t *testing.T) { medirOutbox(t, c, base, tenantID) })
-	if n := total(); n != 1+pingsMedida {
-		t.Errorf("contador = %d, se esperaba %d", n, 1+pingsMedida)
-	}
+	t.Run("latencia del outbox", func(t *testing.T) { medirOutbox(t, c, base, bearerA) })
+	esperar(t, 15*time.Second, func() (bool, string) {
+		n := total() - inicial
+		return n == 1+pingsMedida, fmt.Sprintf("contador = +%d, se esperaba +%d", n, 1+pingsMedida)
+	})
 }
 
 // verificarTraza espera la traza traceID en Tempo y exige los tramos de
@@ -288,7 +314,7 @@ func leerTramos(b []byte) ([]string, error) {
 
 // medirOutbox registra pingsMedida pings y calcula el p95 de publicado_en -
 // creado_en (reloj de PostgreSQL) con el rol _relay. Meta PLT-NF3: < 1 s.
-func medirOutbox(t *testing.T, c *http.Client, base, tenantID string) {
+func medirOutbox(t *testing.T, c *http.Client, base, bearer string) {
 	ids := make([]uuid.UUID, pingsMedida)
 	var wg sync.WaitGroup
 	sem := make(chan struct{}, 4)
@@ -298,7 +324,7 @@ func medirOutbox(t *testing.T, c *http.Client, base, tenantID string) {
 			sem <- struct{}{}
 			defer func() { <-sem }()
 			r, err := pedirErr(t.Context(), c, http.MethodPost, base, map[string]string{
-				"X-Tenant-Id": tenantID, "Idempotency-Key": uuid.NewString(), "Content-Type": "application/json",
+				"Authorization": bearer, "Idempotency-Key": uuid.NewString(), "Content-Type": "application/json",
 			}, fmt.Sprintf(`{"mensaje":"medida %d"}`, i))
 			if err != nil {
 				errs <- err

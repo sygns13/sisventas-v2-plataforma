@@ -1,0 +1,23 @@
+# Rutas de GraphQL (02-identidad design §3, R138). El servicio graphql-router llega con 13-graphql-lectura T3:
+# hasta entonces estas rutas responden 502 (sin backend), pero ya fijan el borde:
+# - /graphql: ForwardAuth (authz) + rate limit, como /api/*.
+# - /graphql/ws: SIN ForwardAuth (el navegador no puede enviar Authorization en el WebSocket); el router valida el
+#   token del mensaje connection_init con libs-go/auth.
+# HostRegexp ^app\. (y no Host(`app.<dominio>`)): el file provider no lee SV_DOMINIO; solo se sirven *.<dominio>.
+http:
+  routers:
+    graphql:
+      rule: HostRegexp(`^app\.`) && Path(`/graphql`)
+      entryPoints: [websecure]
+      middlewares: [sv-forwardauth, sv-ratelimit]
+      service: graphql-router
+    graphql-ws:
+      rule: HostRegexp(`^app\.`) && Path(`/graphql/ws`)
+      entryPoints: [websecure]
+      middlewares: [sv-ratelimit]
+      service: graphql-router
+  services:
+    graphql-router:
+      loadBalancer:
+        servers:
+          - url: "http://graphql-router:8080"

@@ -1,8 +1,9 @@
 // Servicio plantillasvc (generado desde plataforma/templates/go-service).
 //
-// Wiring: config → obs → migraciones (rol _owner) → pools _app y _relay →
-// dos conexiones NATS (relay y consumidores, R86) → HTTP + relay del outbox +
-// consumidores, hasta SIGINT/SIGTERM.
+// Wiring: config → obs → verificador JWT (libs-go/auth, JWKS del IdP) →
+// migraciones (rol _owner) → pools _app y _relay → dos conexiones NATS (relay
+// y consumidores, R86) → HTTP + relay del outbox + consumidores, hasta
+// SIGINT/SIGTERM.
 //
 //	plantillasvc          sirve
 //	plantillasvc salud    GET /health/ready local (healthcheck del contenedor distroless)
@@ -21,6 +22,7 @@ import (
 
 	"golang.org/x/sync/errgroup"
 
+	"github.com/sygns13/sisventas-v2-libs-go/auth"
 	"github.com/sygns13/sisventas-v2-libs-go/config"
 	"github.com/sygns13/sisventas-v2-libs-go/datos"
 	"github.com/sygns13/sisventas-v2-libs-go/eventos"
@@ -37,7 +39,8 @@ import (
 
 const nombre = "plantillasvc"
 
-// Config del servicio (prefijo SV; 01-plataforma design §9).
+// Config del servicio (prefijo SV; 01-plataforma design §9). La del
+// verificador JWT se lee aparte con el prefijo SV_IDP (auth.Config).
 type Config struct {
 	HTTP httpx.Config
 	NATS eventos.Config
@@ -46,10 +49,6 @@ type Config struct {
 	DSNApp   string `env:"PG_DSN_APP" required:"true"`   // rol plantillasvc_app (RLS)
 	DSNOwner string `env:"PG_DSN_OWNER" required:"true"` // rol plantillasvc_owner (migraciones)
 	DSNRelay string `env:"PG_DSN_RELAY" required:"true"` // rol plantillasvc_relay (outbox)
-
-	// TenantCabecera: acepta X-Tenant-Id sin auth. TEMPORAL hasta 02-identidad
-	// T6; solo con SV_ENV=local o ci.
-	TenantCabecera bool `env:"TENANT_CABECERA" default:"false"`
 
 	MigrarTimeout time.Duration `env:"MIGRAR_TIMEOUT" default:"2m"`
 	ApagadoGracia time.Duration `env:"APAGADO_GRACIA" default:"10s"`
@@ -83,8 +82,16 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	if cfg.TenantCabecera && cfg.Env != "local" && cfg.Env != "ci" {
-		return fmt.Errorf("SV_TENANT_CABECERA solo se permite con SV_ENV=local o ci (es %q)", cfg.Env)
+	// JWT validado en el servicio aunque venga por Traefik (ADR-019, H-IDN-03).
+	// Sin política: el ejemplo pings no exige permisos, solo usuario con empresa
+	// (cada servicio carga la suya: cfgIdP.Politica = auth.MustPolitica(...)).
+	cfgIdP, err := config.Load[auth.Config]("SV_IDP")
+	if err != nil {
+		return err
+	}
+	verificador, err := auth.NewVerifier(ctx, cfgIdP)
+	if err != nil {
+		return err
 	}
 
 	mctx, cancel := context.WithTimeout(ctx, cfg.MigrarTimeout)
@@ -118,10 +125,10 @@ func run() error {
 	defer func() { _ = ncCons.Drain() }()
 
 	casos := aplicacion.NuevoServicio(pg.NuevoPings(poolApp))
-	cfg.HTTP.Checks = []httpx.Check{datos.Check(poolApp), eventos.Check(ncRelay), eventos.Check(ncCons)}
+	cfg.HTTP.Checks = []httpx.Check{datos.Check(poolApp), eventos.Check(ncRelay), eventos.Check(ncCons), auth.Check(verificador)}
 	srv := httpx.NewServer(cfg.HTTP, httpapi.Rutas(casos, httpapi.Opciones{
-		Idempotencia:   idem.Middleware(poolApp, idem.Opciones{}),
-		TenantCabecera: cfg.TenantCabecera,
+		Autenticacion: auth.HTTPMiddleware(verificador),
+		Idempotencia:  idem.Middleware(poolApp, idem.Opciones{}),
 	}))
 
 	g, gctx := errgroup.WithContext(ctx)

@@ -1,6 +1,21 @@
-# Middlewares comunes (design §3). sv-forwardauth se agrega en 02-identidad (ADR-019).
+# Middlewares comunes (design §3).
 http:
   middlewares:
+    # ForwardAuth (02-identidad design §3-§4, ADR-019): authz valida el JWT antes de llegar al servicio; sin token o
+    # con token inválido responde 401 RFC 9457 y Traefik se lo devuelve al cliente. authz corre en el perfil
+    # identidad-authz (repo ../identidad); si no está levantado, las rutas que usan el middleware fallan cerradas.
+    # - trustForwardHeader: false → authz no confía en X-Forwarded-* del cliente.
+    # - authRequestHeaders: solo lo que authz necesita (sin cookies ni el resto de cabeceras del cliente).
+    # - authResponseHeaders: Traefik borra estas cabeceras de la petición del cliente y copia las de authz
+    #   (un X-Tenant-Id/X-User-Id del cliente nunca llega al servicio). Los servicios solo las usan para trazas.
+    # - maxResponseBodySize: el 401/503 RFC 9457 de authz ocupa < 1 KiB.
+    sv-forwardauth:
+      forwardAuth:
+        address: "http://authz:8080/verify"
+        trustForwardHeader: false
+        authRequestHeaders: ["Authorization", "X-Request-Id", "traceparent", "tracestate"]
+        authResponseHeaders: ["X-User-Id", "X-Tenant-Id", "X-Roles", "X-Request-Id"]
+        maxResponseBodySize: 16384
     sv-secure-headers:
       headers:
         stsSeconds: 31536000
