@@ -31,6 +31,8 @@ JDK 21 en la sesión: `. .\scripts\sv-env.ps1`.
 | `task nats:streams` | Crea o actualiza los streams de `nats/streams/` (idempotente) |
 | `task smoke:infra` | Prueba de humo del perfil infra |
 | `task servicio:up SVC=ping` | Construye y levanta un servicio (perfil `servicios`, `compose.servicios.yaml`) sobre el stack ya levantado |
+| `task up:identidad` | Infra + observabilidad + perfil `identidad` (Keycloak, Mailpit; repo `../identidad`) y aplica el realm (`identidad:import`) |
+| `task identidad:import` / `identidad:test` / `identidad:k6 -- <x>.js` / `identidad:reset` | Reaplica el realm (idempotente) / pruebas del IdP / una prueba k6 / borra la database `identidad` (y sus roles, recreados como en el init) para probar desde cero |
 | `task nuevo-servicio NOMBRE=x [SPEC=04-catalogo]` | Genera el repo `../x` desde `templates/go-service` (git init + primer commit) y lista lo que falta en plataforma |
 
 ## Componentes
@@ -43,6 +45,7 @@ JDK 21 en la sesión: `. .\scripts\sv-env.ps1`.
 | nats-init | nats-init | sv-internal | — | Job (nats-box) que aplica `nats/streams/*.json`; lo ejecuta `task up` |
 | otel-collector | infra | sv-internal, sv-edge | — | OTLP gRPC 4317 / HTTP 4318 → lgtm; en `sv-edge` para recibir las trazas de Traefik |
 | lgtm | observabilidad | sv-internal, sv-edge | — (vía Traefik) | Solo local; corre como root (limitación de la imagen) |
+| keycloak, mailpit (+ jobs `kc-config`, `kc-fgap`, `kc-pruebas`) | identidad | sv-internal, sv-edge | — (vía Traefik) | Fragmento `../identidad/compose.identidad.yaml`, incluido por `compose.identidad.yaml`. `https://auth.sisventas.localhost` (`sv-ratelimit-login` en `/token` y `/login-actions/*`), `https://mail.sisventas.localhost` |
 
 - `sv-internal` es `internal: true` (sin salida ni puertos). Los puertos de PostgreSQL y NATS se publican con `compose.puertos.yaml` (red `sv-host`), activado por `SV_PUBLICAR_PUERTOS=1`.
 - Databases (ADR-006): `organizacion`, `catalogo`, `clientes`, `precios`, `inventario`, `compras`, `ventas`, `caja`, `facturacion`, `reportes`, `identidad`, `ping`. Roles: `<svc>_owner` (dueño, DDL), `<svc>_app` (DML, NOBYPASSRLS, sin DDL), `<svc>_relay` (BYPASSRLS, sin DDL; recibe permisos sobre `outbox` en la migración 0001).

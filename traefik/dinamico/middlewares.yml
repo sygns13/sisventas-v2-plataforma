@@ -19,3 +19,9 @@ http:
         average: 100
         burst: 200
         period: 1s
+    # Login del IdP (02-identidad design §3): endpoint de tokens y formularios de login. Por IP de origen.
+    sv-ratelimit-login:
+      rateLimit:
+        average: 5
+        burst: 10
+        period: 1s

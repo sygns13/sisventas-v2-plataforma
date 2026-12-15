@@ -1,0 +1,6 @@
+# Perfil identidad (02-identidad T3): IdP (Keycloak), Mailpit y jobs del realm como código. El fragmento vive en el
+# repo hermano ../identidad (compose.identidad.yaml); este archivo solo lo incluye. Separado de compose.servicios.yaml
+# para que `task up:identidad` no dependa de los repos de servicios.
+include:
+  - path: ../identidad/compose.identidad.yaml
+    env_file: [versions.env, .env]
