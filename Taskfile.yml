@@ -134,6 +134,23 @@ tasks:
         -c "DROP ROLE IF EXISTS identidad_owner, identidad_app, identidad_relay"
       - "{{.COMPOSE}} exec -T -e SV_PG_SERVICIOS=identidad postgres bash /docker-entrypoint-initdb.d/10-databases.sh"
 
+  up:organizacion:
+    desc: "Levanta infra + observabilidad + identidad, el rol organizacion_plataforma y el servicio organizacion (03-organizacion T2)"
+    deps: [env, certs]
+    preconditions:
+      - sh: '[ -f ../organizacion/compose.organizacion.yaml ]'
+        msg: "Falta el repo hermano ../organizacion"
+    cmds:
+      - task: up:identidad
+      - task: db:roles-plataforma
+      - task: servicio:up
+        vars: { SVC: organizacion }
+
+  db:roles-plataforma:
+    desc: "Crea o actualiza los roles <svc>_plataforma (BYPASSRLS, solo CLI) en un volumen ya inicializado; idempotente"
+    cmds:
+      - "{{.COMPOSE}} exec -T postgres bash /docker-entrypoint-initdb.d/20-roles-plataforma.sh"
+
   servicio:up:
     desc: "Construye y levanta un servicio (perfil servicios) sobre el stack ya levantado: task servicio:up SVC=ping"
     requires:
