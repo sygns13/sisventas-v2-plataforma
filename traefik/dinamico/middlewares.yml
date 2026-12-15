@@ -6,7 +6,8 @@ http:
         stsSeconds: 31536000
         stsIncludeSubdomains: true
         contentTypeNosniff: true
-        frameDeny: true
+        # SAMEORIGIN (no DENY): Keycloak usa iframes del mismo origen (3p-cookies, login-status-iframe). P-IDN-06
+        customFrameOptionsValue: SAMEORIGIN
         referrerPolicy: strict-origin-when-cross-origin
         browserXssFilter: false
         customResponseHeaders:
