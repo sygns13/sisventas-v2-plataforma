@@ -7,3 +7,5 @@ include:
     env_file: [versions.env, .env]
   - path: ../organizacion/compose.organizacion.yaml
     env_file: [versions.env, .env]
+  - path: ../catalogo/compose.catalogo.yaml
+    env_file: [versions.env, .env]

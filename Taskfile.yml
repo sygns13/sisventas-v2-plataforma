@@ -146,6 +146,17 @@ tasks:
       - task: servicio:up
         vars: { SVC: organizacion }
 
+  up:catalogo:
+    desc: "Levanta infra + observabilidad + identidad y el servicio catalogo (04-catalogo T2)"
+    deps: [env, certs]
+    preconditions:
+      - sh: '[ -f ../catalogo/compose.catalogo.yaml ]'
+        msg: "Falta el repo hermano ../catalogo"
+    cmds:
+      - task: up:identidad
+      - task: servicio:up
+        vars: { SVC: catalogo }
+
   db:roles-plataforma:
     desc: "Crea o actualiza los roles <svc>_plataforma (BYPASSRLS, solo CLI) en un volumen ya inicializado; idempotente"
     cmds:
