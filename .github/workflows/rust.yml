@@ -1,0 +1,92 @@
+# Flujo reutilizable para repos Rust (01-plataforma design §7; R104: nace con 06-precios-promociones T2).
+# Uso (en el repo que llama):
+#   jobs:
+#     rust:
+#       uses: sygns13/sisventas-v2-plataforma/.github/workflows/rust.yml@v1
+#       with: { servicio: precios-promociones }
+#
+# La versión de Rust y sus componentes (clippy, rustfmt, llvm-tools) salen de rust-toolchain.toml del repo.
+# La imagen (build, Trivy, GHCR, como go.yml) se agrega con el primer Dockerfile (06 T4).
+name: rust
+
+on:
+  workflow_call:
+    inputs:
+      servicio:
+        description: Nombre del repo sin prefijo; es la carpeta del workspace
+        type: string
+        required: true
+      cobertura-minima:
+        description: Porcentaje mínimo de líneas cubiertas en todo el workspace de Cargo
+        type: number
+        default: 80
+      plataforma-ref:
+        description: Ref de plataforma para versions.env (igual a la del `uses:`)
+        type: string
+        default: v1
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  verificar:
+    name: lint, pruebas con cobertura y cargo-audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: ${{ inputs.servicio }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          path: ${{ inputs.servicio }}
+
+      - name: Checkout plataforma (versions.env)
+        uses: actions/checkout@v5
+        with:
+          repository: ${{ github.repository_owner }}/sisventas-v2-plataforma
+          ref: ${{ inputs.plataforma-ref }}
+          path: plataforma
+          sparse-checkout: versions.env
+          sparse-checkout-cone-mode: false
+
+      - name: Versiones fijadas
+        run: grep -E '^SV_CARGO_[A-Z_]+=' ../plataforma/versions.env >> "$GITHUB_ENV"
+
+      - name: Rust (rust-toolchain.toml)
+        run: rustup toolchain install
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            ~/.cargo-herramientas
+            ${{ inputs.servicio }}/target
+          key: rust-${{ runner.os }}-${{ env.SV_CARGO_LLVM_COV }}-${{ env.SV_CARGO_AUDIT }}-${{ hashFiles(format('{0}/Cargo.lock', inputs.servicio), format('{0}/rust-toolchain.toml', inputs.servicio)) }}
+          restore-keys: rust-${{ runner.os }}-${{ env.SV_CARGO_LLVM_COV }}-${{ env.SV_CARGO_AUDIT }}-
+
+      # Con el caché no se recompilan: cargo install no hace nada si la versión ya está.
+      - name: cargo-llvm-cov y cargo-audit
+        run: |
+          cargo install --locked --root "$HOME/.cargo-herramientas" \
+            "cargo-llvm-cov@${SV_CARGO_LLVM_COV}" "cargo-audit@${SV_CARGO_AUDIT}"
+          echo "$HOME/.cargo-herramientas/bin" >> "$GITHUB_PATH"
+
+      - name: rustfmt
+        run: cargo fmt --all --check
+
+      - name: clippy
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+      # --all-targets: los benchmarks corren una vez, como prueba.
+      - name: Pruebas con cobertura
+        env:
+          MINIMO: ${{ inputs.cobertura-minima }}
+        run: cargo llvm-cov --workspace --all-targets --locked --fail-under-lines "$MINIMO"
+
+      - name: cargo-audit (RustSec)
+        run: cargo audit
