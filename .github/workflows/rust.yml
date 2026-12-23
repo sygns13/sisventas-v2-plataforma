@@ -6,7 +6,7 @@
 #       with: { servicio: precios-promociones }
 #
 # La versión de Rust y sus componentes (clippy, rustfmt, llvm-tools) salen de rust-toolchain.toml del repo.
-# La imagen (build, Trivy, GHCR, como go.yml) se agrega con el primer Dockerfile (06 T4).
+# La imagen (build, Trivy, GHCR) se construye con el Dockerfile del repo, igual que en go.yml (06 T4).
 name: rust
 
 on:
@@ -20,6 +20,10 @@ on:
         description: Porcentaje mínimo de líneas cubiertas en todo el workspace de Cargo
         type: number
         default: 80
+      imagen:
+        description: Construir, escanear y (en master) publicar la imagen en GHCR
+        type: boolean
+        default: true
       plataforma-ref:
         description: Ref de plataforma para versions.env (igual a la del `uses:`)
         type: string
@@ -90,3 +94,62 @@ jobs:
 
       - name: cargo-audit (RustSec)
         run: cargo audit
+
+  imagen:
+    name: imagen (build, Trivy, GHCR)
+    if: inputs.imagen
+    needs: verificar
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    defaults:
+      run:
+        working-directory: ${{ inputs.servicio }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          path: ${{ inputs.servicio }}
+
+      - name: Checkout plataforma (versions.env)
+        uses: actions/checkout@v5
+        with:
+          repository: ${{ github.repository_owner }}/sisventas-v2-plataforma
+          ref: ${{ inputs.plataforma-ref }}
+          path: plataforma
+          sparse-checkout: versions.env
+          sparse-checkout-cone-mode: false
+
+      - name: Versiones fijadas y nombre de la imagen
+        run: |
+          grep -E '^[A-Z0-9_]+=' ../plataforma/versions.env >> "$GITHUB_ENV"
+          repo='${{ github.repository }}'
+          echo "IMAGEN=ghcr.io/${repo,,}:${{ github.sha }}" >> "$GITHUB_ENV"
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Build
+        run: >-
+          docker buildx build --load
+          --build-arg SV_IMG_RUST="$SV_IMG_RUST" --build-arg SV_IMG_DISTROLESS_CC="$SV_IMG_DISTROLESS_CC"
+          --label org.opencontainers.image.source="${{ github.server_url }}/${{ github.repository }}"
+          --label org.opencontainers.image.revision="${{ github.sha }}"
+          -t "$IMAGEN" .
+
+      - name: Escaneo de la imagen (Trivy; HIGH/CRITICAL con parche)
+        run: >-
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock
+          "$SV_IMG_TRIVY" image --exit-code 1 --severity HIGH,CRITICAL --ignore-unfixed --no-progress "$IMAGEN"
+
+      - name: Login GHCR
+        if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Push (tag = SHA)
+        if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+        run: docker push "$IMAGEN"

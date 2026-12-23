@@ -168,6 +168,17 @@ tasks:
       - task: servicio:up
         vars: { SVC: "clientes simulador-ruc" }
 
+  up:precios:
+    desc: "Levanta infra + observabilidad + identidad, organizacion, catalogo y el servicio precios, que replica de los dos (06-precios-promociones T4)"
+    deps: [env, certs]
+    preconditions:
+      - sh: '[ -f ../precios-promociones/compose.precios.yaml ]'
+        msg: "Falta el repo hermano ../precios-promociones"
+    cmds:
+      - task: up:identidad
+      - task: servicio:up
+        vars: { SVC: "organizacion catalogo precios" }
+
   db:roles-plataforma:
     desc: "Crea o actualiza los roles <svc>_plataforma (BYPASSRLS, solo CLI) en un volumen ya inicializado; idempotente"
     cmds:
