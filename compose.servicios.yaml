@@ -9,3 +9,5 @@ include:
     env_file: [versions.env, .env]
   - path: ../catalogo/compose.catalogo.yaml
     env_file: [versions.env, .env]
+  - path: ../clientes/compose.clientes.yaml
+    env_file: [versions.env, .env]

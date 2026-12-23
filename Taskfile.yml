@@ -157,6 +157,17 @@ tasks:
       - task: servicio:up
         vars: { SVC: catalogo }
 
+  up:clientes:
+    desc: "Levanta infra + observabilidad + identidad y el servicio clientes (05-clientes T3)"
+    deps: [env, certs]
+    preconditions:
+      - sh: '[ -f ../clientes/compose.clientes.yaml ]'
+        msg: "Falta el repo hermano ../clientes"
+    cmds:
+      - task: up:identidad
+      - task: servicio:up
+        vars: { SVC: clientes }
+
   db:roles-plataforma:
     desc: "Crea o actualiza los roles <svc>_plataforma (BYPASSRLS, solo CLI) en un volumen ya inicializado; idempotente"
     cmds:
