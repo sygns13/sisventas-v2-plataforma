@@ -11,3 +11,5 @@ include:
     env_file: [versions.env, .env]
   - path: ../clientes/compose.clientes.yaml
     env_file: [versions.env, .env]
+  - path: ../precios-promociones/compose.precios.yaml
+    env_file: [versions.env, .env]
