@@ -47,6 +47,10 @@ log:
 accessLog:
   format: json
   fields:
+    # Sin la ruta: puede llevar datos personales (el RUC de /api/clientes/contribuyentes/{ruc}; P-CLI-09).
+    # Quedan el router, el servicio y TraceId; cada servicio registra su ruta con patrón ({ruc}).
+    names:
+      RequestPath: drop
     headers:
       defaultMode: drop
 

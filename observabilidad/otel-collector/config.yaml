@@ -21,6 +21,17 @@ processors:
       - key: deployment.environment.name
         value: ${env:SV_ENV}
         action: upsert
+  # Traefik pone la ruta tal cual en url.path y url.full, y puede llevar datos personales (el RUC de
+  # /api/clientes/contribuyentes/{ruc}; P-CLI-09). Los demás servicios conservan la suya.
+  attributes/traefik_sin_ruta:
+    include:
+      match_type: strict
+      services: [traefik]
+    actions:
+      - key: url.path
+        action: delete
+      - key: url.full   # tramo ReverseProxy
+        action: delete
   batch: {}
 
 exporters:
@@ -37,7 +48,7 @@ service:
   pipelines:
     traces:
       receivers: [otlp]
-      processors: [memory_limiter, resource/entorno, batch]
+      processors: [memory_limiter, resource/entorno, attributes/traefik_sin_ruta, batch]
       exporters: [otlp_grpc/lgtm]
     metrics:
       receivers: [otlp]
