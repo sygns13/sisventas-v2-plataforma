@@ -158,7 +158,7 @@ tasks:
         vars: { SVC: catalogo }
 
   up:clientes:
-    desc: "Levanta infra + observabilidad + identidad y el servicio clientes (05-clientes T3)"
+    desc: "Levanta infra + observabilidad + identidad y el servicio clientes con su simulador de consulta de RUC (05-clientes T3, T6)"
     deps: [env, certs]
     preconditions:
       - sh: '[ -f ../clientes/compose.clientes.yaml ]'
@@ -166,7 +166,7 @@ tasks:
     cmds:
       - task: up:identidad
       - task: servicio:up
-        vars: { SVC: clientes }
+        vars: { SVC: "clientes simulador-ruc" }
 
   db:roles-plataforma:
     desc: "Crea o actualiza los roles <svc>_plataforma (BYPASSRLS, solo CLI) en un volumen ya inicializado; idempotente"
