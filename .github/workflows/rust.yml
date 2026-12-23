@@ -3,6 +3,7 @@
 #   jobs:
 #     rust:
 #       uses: sygns13/sisventas-v2-plataforma/.github/workflows/rust.yml@v1
+#       permissions: { contents: read, packages: write }
 #       with: { servicio: precios-promociones }
 #
 # La versión de Rust y sus componentes (clippy, rustfmt, llvm-tools) salen de rust-toolchain.toml del repo.
