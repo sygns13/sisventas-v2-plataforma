@@ -4,7 +4,8 @@
 .DESCRIPTION
   Regla: todo router de Traefik cuya regla tome /api (PathPrefix(`/api…`) o Path(`/api…`)) o Path(`/graphql`)
   debe tener sv-forwardauth entre sus middlewares, y sv-ratelimit antes (el rate limit también cuenta los 401).
-  /graphql/ws no entra (sin ForwardAuth a propósito, design §3).
+  /graphql lleva además sv-graphql-cuerpo (64 KB, R166). /graphql/ws va sin ForwardAuth a propósito (design §3), y
+  por eso solo puede admitir el handshake: Method(`GET`) y cabecera Upgrade (13-graphql-lectura T3).
   Fuentes:
   - labels de los servicios del compose: JSON de `docker compose ... --profile '*' config --format json`, por la
     entrada estándar o con -Json (lo arma `task borde:verificar`); se omite con -SoloDinamico (CI de plataforma,
@@ -74,6 +75,12 @@ foreach ($f in Get-ChildItem -Path $Dinamico -Filter '*.yml') {
 $fallas = 0
 $revisados = 0
 foreach ($r in $routers) {
+    if ($r.Regla -match 'Path(Prefix)?\(`/graphql/ws') {
+        $soloWs = $r.Regla -match '&& Method\(`GET`\)' -and $r.Regla -match '&& HeaderRegexp\(`Upgrade`, `\(\?i\)\^websocket\$`\)' -and $r.Regla -notmatch '\|\|'
+        if ($soloWs) { Write-Host "[OK]    $($r.Origen) router $($r.Router) solo admite WebSocket" }
+        else { Write-Host "[FALLA] $($r.Origen) router $($r.Router) sin ForwardAuth y admite más que el handshake WebSocket"; $fallas++ }
+        continue
+    }
     if ($r.Regla -notmatch $reglaApi) { continue }
     $revisados++
     $iFa = [array]::IndexOf([string[]]$r.Middlewares, 'sv-forwardauth')
@@ -81,6 +88,7 @@ foreach ($r in $routers) {
     $nombre = "$($r.Origen) router $($r.Router) [$($r.Middlewares -join ', ')]"
     if ($iFa -lt 0) { Write-Host "[FALLA] $nombre sin sv-forwardauth"; $fallas++ }
     elseif ($iRl -lt 0 -or $iRl -gt $iFa) { Write-Host "[FALLA] $nombre sv-ratelimit debe ir antes de sv-forwardauth"; $fallas++ }
+    elseif ($r.Regla -match 'Path\(`/graphql`\)' -and $r.Middlewares -notcontains 'sv-graphql-cuerpo') { Write-Host "[FALLA] $nombre sin sv-graphql-cuerpo"; $fallas++ }
     else { Write-Host "[OK]    $nombre" }
 }
 if ($revisados -eq 0) { Write-Host '[FALLA] ningún router de /api o /graphql encontrado'; exit 1 }
