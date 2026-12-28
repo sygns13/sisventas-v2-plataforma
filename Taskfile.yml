@@ -169,6 +169,7 @@ tasks:
         vars: { SVC: "clientes simulador-ruc" }
 
   up:precios:
+    aliases: ["up:precios-promociones"]   # e2e.yml llama a up:<repo>
     desc: "Levanta infra + observabilidad + identidad, organizacion, catalogo y el servicio precios, que replica de los dos (06-precios-promociones T4)"
     deps: [env, certs]
     preconditions:
