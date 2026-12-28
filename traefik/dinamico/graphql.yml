@@ -1,21 +1,32 @@
-# Rutas de GraphQL (02-identidad design §3, R138). El servicio graphql-router llega con 13-graphql-lectura T3:
-# hasta entonces estas rutas responden 502 (sin backend), pero ya fijan el borde:
-# - /graphql: rate limit + ForwardAuth (authz), en ese orden, como /api/* (R143).
+# Rutas de GraphQL (02-identidad design §3, R138) hacia el servicio graphql-router (13-graphql-lectura T3):
+# - /graphql: rate limit + ForwardAuth (authz), en ese orden, como /api/* (R143), y cuerpo de hasta 64 KB (R166).
 # - /graphql/ws: SIN ForwardAuth (el navegador no puede enviar Authorization en el WebSocket); el router valida el
-#   token del mensaje connection_init con libs-go/auth.
+#   token del mensaje connection_init y limita el tamaño de los mensajes. Cosmo atiende HTTP y WebSocket en la misma
+#   ruta (/graphql), así que se reescribe; por eso solo entra un handshake: un POST saltaría ForwardAuth y los 64 KB.
 # HostRegexp ^app\. (y no Host(`app.<dominio>`)): el file provider no lee SV_DOMINIO; solo se sirven *.<dominio>.
 http:
   routers:
     graphql:
       rule: HostRegexp(`^app\.`) && Path(`/graphql`)
       entryPoints: [websecure]
-      middlewares: [sv-ratelimit, sv-forwardauth]
+      middlewares: [sv-ratelimit, sv-forwardauth, sv-graphql-cuerpo]
       service: graphql-router
     graphql-ws:
-      rule: HostRegexp(`^app\.`) && Path(`/graphql/ws`)
+      rule: HostRegexp(`^app\.`) && Path(`/graphql/ws`) && Method(`GET`) && HeaderRegexp(`Upgrade`, `(?i)^websocket$`)
       entryPoints: [websecure]
-      middlewares: [sv-ratelimit]
+      middlewares: [sv-ratelimit, sv-graphql-ws-ruta]
       service: graphql-router
+  middlewares:
+    # Más de 64 KB → 413. Todo en memoria: Traefik corre con el sistema de archivos de solo lectura, y sin mem* escribe
+    # en disco las respuestas de más de 1 MB.
+    sv-graphql-cuerpo:
+      buffering:
+        maxRequestBodyBytes: 65536
+        memRequestBodyBytes: 65536
+        memResponseBodyBytes: 16777216
+    sv-graphql-ws-ruta:
+      replacePath:
+        path: /graphql
   services:
     graphql-router:
       loadBalancer:
