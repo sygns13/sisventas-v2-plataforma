@@ -1,18 +1,20 @@
 # Rutas de GraphQL (02-identidad design §3, R138) hacia el servicio graphql-router (13-graphql-lectura T3):
-# - /graphql: rate limit + ForwardAuth (authz), en ese orden, como /api/* (R143), y cuerpo de hasta 64 KB (R166).
+# - /graphql: rate limit + ForwardAuth (authz), en ese orden, como /api/* (R143), y cuerpo de hasta 64 KB (R166). Solo
+#   POST: una consulta por GET va en la URL, que no cuenta para los 64 KB y queda en los logs (R536).
 # - /graphql/ws: SIN ForwardAuth (el navegador no puede enviar Authorization en el WebSocket); el router valida el
 #   token del mensaje connection_init y limita el tamaño de los mensajes. Cosmo atiende HTTP y WebSocket en la misma
-#   ruta (/graphql), así que se reescribe; por eso solo entra un handshake: un POST saltaría ForwardAuth y los 64 KB.
+#   ruta (/graphql), así que se reescribe; por eso solo entra un handshake: otra petición saltaría ForwardAuth y los
+#   64 KB. Exige Upgrade y Connection: sin Connection, Traefik quita Upgrade y reenvía un GET normal.
 # HostRegexp ^app\. (y no Host(`app.<dominio>`)): el file provider no lee SV_DOMINIO; solo se sirven *.<dominio>.
 http:
   routers:
     graphql:
-      rule: HostRegexp(`^app\.`) && Path(`/graphql`)
+      rule: HostRegexp(`^app\.`) && Path(`/graphql`) && Method(`POST`)
       entryPoints: [websecure]
       middlewares: [sv-ratelimit, sv-forwardauth, sv-graphql-cuerpo]
       service: graphql-router
     graphql-ws:
-      rule: HostRegexp(`^app\.`) && Path(`/graphql/ws`) && Method(`GET`) && HeaderRegexp(`Upgrade`, `(?i)^websocket$`)
+      rule: HostRegexp(`^app\.`) && Path(`/graphql/ws`) && Method(`GET`) && HeaderRegexp(`Upgrade`, `(?i)^websocket$`) && HeaderRegexp(`Connection`, `(?i)(^|,)\s*upgrade\s*(,|$)`)
       entryPoints: [websecure]
       middlewares: [sv-ratelimit, sv-graphql-ws-ruta]
       service: graphql-router
