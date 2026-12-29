@@ -41,7 +41,7 @@ JDK 21 en la sesión: `. .\scripts\sv-env.ps1`.
 |---|---|---|---|---|
 | traefik | infra | sv-edge | 80, 443 | v3; sin root (escucha 8080/8443); `web` → `websecure`; TLS mkcert; middlewares `sv-secure-headers`, `sv-compress`, `sv-ratelimit` |
 | postgres | infra | sv-internal (+ sv-host) | 127.0.0.1:56432 (`SV_PG_PORT`) | 18 Debian; databases y roles por servicio (`postgres/init/10-databases.sh`); `pg_hba` solo `samenet` |
-| nats | infra | sv-internal (+ sv-host) | 127.0.0.1:54222 / 58222 | JetStream en archivo; un usuario por servicio (`nats/nats-server.conf`) |
+| nats | infra | sv-internal (+ sv-host) | 127.0.0.1:54222 / 58222 | JetStream en archivo; un usuario por servicio (`nats/nats-server.conf`); notificaciones de UI en `ui.<tenant>.<contexto>.>` (core NATS): las lee solo `graphql` |
 | nats-init | nats-init | sv-internal | — | Job (nats-box) que aplica `nats/streams/*.json`; lo ejecuta `task up` |
 | otel-collector | infra | sv-internal, sv-edge | — | OTLP gRPC 4317 / HTTP 4318 → lgtm; en `sv-edge` para recibir las trazas de Traefik |
 | lgtm | observabilidad | sv-internal, sv-edge | — (vía Traefik) | Solo local; corre como root (limitación de la imagen) |
