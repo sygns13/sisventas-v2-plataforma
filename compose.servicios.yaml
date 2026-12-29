@@ -15,3 +15,5 @@ include:
     env_file: [versions.env, .env]
   - path: ../graphql-router/compose.graphql-router.yaml
     env_file: [versions.env, .env]
+  - path: ../frontend/compose.frontend.yaml
+    env_file: [versions.env, .env]
