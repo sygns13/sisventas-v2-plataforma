@@ -39,6 +39,7 @@ jobs:
     timeout-minutes: 40
     env:
       GOFLAGS: -buildvcs=false
+      SV_COMPOSE_CI: "1"   # compose.ci.yaml: Traefik no publica en 0.0.0.0
     steps:
       - uses: actions/checkout@v5
         with:
@@ -97,9 +98,15 @@ jobs:
         run: |
           sudo setfacl -m u:65532:rw /var/run/docker.sock
           sudo setfacl -m u:65532:r plataforma/certs/*-key.pem
+      - name: IP del puente de Docker (compose.ci.yaml)
+        run: |
+          ip=$(docker network inspect bridge -f '{{(index .IPAM.Config 0).Gateway}}')
+          test -n "$ip"
+          echo "SV_PUENTE_DOCKER=$ip" >> "$GITHUB_ENV"
+
       # Primero infra + observabilidad: crea las redes sv-edge/sv-internal, que el fragmento de identidad (include)
       # declara externas; en un runner limpio up:identidad falla sin ellas (R256; se quita en 01-plataforma T11)
-      # Traefik falla a veces aquí con "0.0.0.0:443: address already in use": se registra quién ocupa el puerto
+      # Si Traefik no puede publicar el 443, se registra quién lo ocupa
       - name: Infra y observabilidad (redes)
         run: bash plataforma/scripts/diagnostico-puerto.sh 443 logs/puerto-443.txt task -d plataforma up
       - name: Stack (identidad y el servicio)

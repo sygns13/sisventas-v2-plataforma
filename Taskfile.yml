@@ -8,6 +8,7 @@ vars:
   COMPOSE: >-
     docker compose --env-file versions.env --env-file .env -f compose.yaml
     {{if ne (default "1" .SV_PUBLICAR_PUERTOS) "0"}}-f compose.puertos.yaml{{end}}
+    {{if eq (default "0" .SV_COMPOSE_CI) "1"}}-f compose.ci.yaml{{end}}
   PERFILES: --profile infra --profile observabilidad
   # Con los fragmentos de los servicios (compose.servicios.yaml incluye ../<svc>/compose.<svc>.yaml)
   # Perfil identidad (02-identidad T3): compose.identidad.yaml incluye ../identidad/compose.identidad.yaml
