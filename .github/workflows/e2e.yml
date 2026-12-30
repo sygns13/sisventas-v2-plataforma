@@ -99,8 +99,9 @@ jobs:
           sudo setfacl -m u:65532:r plataforma/certs/*-key.pem
       # Primero infra + observabilidad: crea las redes sv-edge/sv-internal, que el fragmento de identidad (include)
       # declara externas; en un runner limpio up:identidad falla sin ellas (R256; se quita en 01-plataforma T11)
+      # Traefik falla a veces aquí con "0.0.0.0:443: address already in use": se registra quién ocupa el puerto
       - name: Infra y observabilidad (redes)
-        run: task -d plataforma up
+        run: bash plataforma/scripts/diagnostico-puerto.sh 443 logs/puerto-443.txt task -d plataforma up
       - name: Stack (identidad y el servicio)
         env:
           SERVICIO: ${{ inputs.servicio }}
