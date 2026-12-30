@@ -1,0 +1,9 @@
+# Solo CI (e2e.yml, SV_COMPOSE_CI=1). Algunos runners de GitHub traen un proxy de salida suyo en 127.0.0.2:443
+# (egress-outbound-proxy) y publicar en 0.0.0.0:443 falla con "address already in use". Traefik publica solo donde
+# se usa: loopback (pruebas) y el puente de Docker (host-gateway: k6).
+services:
+  traefik:
+    ports: !override
+      - "127.0.0.1:${SV_HTTP_PORT:-80}:8080"
+      - "127.0.0.1:${SV_HTTPS_PORT:-443}:8443"
+      - "${SV_PUENTE_DOCKER:?falta la IP del puente de Docker}:${SV_HTTPS_PORT:-443}:8443"
