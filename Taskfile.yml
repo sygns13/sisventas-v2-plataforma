@@ -181,6 +181,17 @@ tasks:
       - task: servicio:up
         vars: { SVC: "organizacion catalogo precios" }
 
+  up:inventario:
+    desc: "Levanta infra + observabilidad + identidad, organizacion, catalogo y el servicio inventario, que replica de los dos (07-inventario T2)"
+    deps: [env, certs]
+    preconditions:
+      - sh: '[ -f ../inventario/compose.inventario.yaml ]'
+        msg: "Falta el repo hermano ../inventario"
+    cmds:
+      - task: up:identidad
+      - task: servicio:up
+        vars: { SVC: "organizacion catalogo inventario" }
+
   up:graphql-router:
     desc: "Levanta infra + observabilidad + identidad, los subgrafos (organizacion, catalogo, clientes, precios) y graphql-router (13-graphql-lectura T3)"
     deps: [env, certs]
