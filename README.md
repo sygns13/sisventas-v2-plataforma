@@ -52,7 +52,7 @@ JDK 21 en la sesión: `. .\scripts\sv-env.ps1`.
 - Streams: un stream por contexto (`sv.<ctx>.>`, 30 días) + `PING` + `DLQ` (`sv.dlq.>`, 90 días). Ventana de duplicados de 2 min.
 - Versiones fijadas en `versions.env` (PLT-NF4), también las de compilación de servicios Go (`SV_IMG_GO`, `SV_IMG_DISTROLESS` por digest, `SV_IMG_SQLC`, `SV_IMG_GOLANGCI`).
 - Trazas: Traefik exporta OTLP al collector (`tracing` en `traefik/traefik.yml`) y continúa el `traceparent` entrante; la traza de una petición va de Traefik al consumidor del evento (H-PLT-06). La ruta no se guarda en el log de acceso ni en los tramos de Traefik (el collector borra `url.path` y `url.full`): puede llevar datos personales (P-CLI-09).
-- Tableros y alertas versionados: `observabilidad/dashboards/*.json` (carpeta `sisventas-v2` en Grafana) y `observabilidad/alertas/*.yaml` (Grafana Alerting; `eventos-dlq.yaml`: eventos en la DLQ en 5 min, R87).
+- Tableros y alertas versionados: `observabilidad/dashboards/*.json` (carpeta `sisventas-v2` en Grafana) y `observabilidad/alertas/*.yaml` (Grafana Alerting; `eventos-dlq.yaml`: eventos en la DLQ en 5 min, R87; `inventario-descuadres.yaml`: ventas confirmadas sin stock, R605).
 
 ## Servicios y plantilla Go (T7)
 
