@@ -148,15 +148,17 @@ tasks:
         vars: { SVC: organizacion }
 
   up:catalogo:
-    desc: "Levanta infra + observabilidad + identidad y el servicio catalogo (04-catalogo T2)"
+    desc: "Levanta infra + observabilidad + identidad y el servicio catalogo (04-catalogo T2), con inventario, al que consulta (CAT-R7, 07-inventario T8)"
     deps: [env, certs]
     preconditions:
       - sh: '[ -f ../catalogo/compose.catalogo.yaml ]'
         msg: "Falta el repo hermano ../catalogo"
+      - sh: '[ -f ../inventario/compose.inventario.yaml ]'
+        msg: "Falta el repo hermano ../inventario"
     cmds:
       - task: up:identidad
       - task: servicio:up
-        vars: { SVC: catalogo }
+        vars: { SVC: "inventario catalogo" }
 
   up:clientes:
     desc: "Levanta infra + observabilidad + identidad y el servicio clientes con su simulador de consulta de RUC (05-clientes T3, T6)"
@@ -193,7 +195,7 @@ tasks:
         vars: { SVC: "organizacion catalogo inventario" }
 
   up:graphql-router:
-    desc: "Levanta infra + observabilidad + identidad, los subgrafos (organizacion, catalogo, clientes, precios) y graphql-router (13-graphql-lectura T3)"
+    desc: "Levanta infra + observabilidad + identidad, los subgrafos (organizacion, catalogo, clientes, precios, inventario) y graphql-router (13-graphql-lectura T3)"
     deps: [env, certs]
     preconditions:
       - sh: '[ -f ../graphql-router/compose.graphql-router.yaml ]'
@@ -201,7 +203,7 @@ tasks:
     cmds:
       - task: up:identidad
       - task: servicio:up
-        vars: { SVC: "organizacion catalogo clientes simulador-ruc precios graphql-router" }
+        vars: { SVC: "organizacion inventario catalogo clientes simulador-ruc precios graphql-router" }
 
   up:frontend:
     desc: "Levanta infra + observabilidad + identidad y el SPA en https://app.<dominio> (14-frontend T2). Los servicios que use cada pantalla se levantan aparte"
