@@ -195,15 +195,17 @@ tasks:
         vars: { SVC: "organizacion catalogo inventario" }
 
   up:compras:
-    desc: "Levanta infra + observabilidad + identidad, organizacion, catalogo, inventario y el servicio compras, que replica de los tres (08-compras T2)"
+    desc: "Levanta infra + observabilidad + identidad, organizacion, catalogo, inventario, precios y el servicio compras, que replica de los tres primeros y pide a precios los importes (08-compras T2, T4)"
     deps: [env, certs]
     preconditions:
       - sh: '[ -f ../compras/compose.compras.yaml ]'
         msg: "Falta el repo hermano ../compras"
+      - sh: '[ -f ../precios-promociones/compose.precios.yaml ]'
+        msg: "Falta el repo hermano ../precios-promociones"
     cmds:
       - task: up:identidad
       - task: servicio:up
-        vars: { SVC: "organizacion catalogo inventario compras" }
+        vars: { SVC: "organizacion catalogo inventario precios compras" }
 
   up:graphql-router:
     desc: "Levanta infra + observabilidad + identidad, los subgrafos (organizacion, catalogo, clientes, precios, inventario) y graphql-router (13-graphql-lectura T3)"
