@@ -1,0 +1,38 @@
+# Alerta de reversiones de ingreso sin respuesta (08-compras T5, design §7): hay compras en REVERSION_PENDIENTE hace más de 5 min.
+# Métrica compras.recepcion.pendiente de compras (Prometheus: compras_recepcion_pendiente): las que esperan hace más de 1 min;
+# con los 4 min de "for" son 5. Canal de aviso: ver eventos-dlq.yaml.
+apiVersion: 1
+groups:
+  - orgId: 1
+    name: sv-compras
+    folder: sisventas-v2
+    interval: 1m
+    rules:
+      - uid: sv-compras-reversiones
+        title: Reversión de ingreso sin respuesta
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              # Cada réplica del servicio cuenta toda la base: max, no sum.
+              expr: max(compras_recepcion_pendiente)
+              instant: true
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: A
+              conditions:
+                - evaluator: { type: gt, params: [0] }
+        noDataState: OK
+        execErrState: Error
+        for: 4m
+        labels:
+          severidad: alta
+        annotations:
+          summary: "Compras esperando a Inventario hace más de 5 min"
+          description: "Inventario no respondió a la reversión: revisar que esté arriba, la DLQ de su consumidor de compras y la de compras-recepcion. Al volver responde solo; si el evento se perdió, repetir \"revertir recepción\" (o \"anular\") en la compra lo vuelve a pedir."
